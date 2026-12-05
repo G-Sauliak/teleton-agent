@@ -1,0 +1,27 @@
+[Unit]
+Description=Codex development worker for the Teleton fork
+Requires=teleton-dev.socket
+After=network-online.target teleton-dev.socket
+Wants=network-online.target
+
+[Service]
+User=teleton-dev
+Group=teleton-dev
+StateDirectory=teleton-dev
+StateDirectoryMode=0700
+Environment=HOME=/var/lib/teleton-dev
+Environment=CODEX_HOME=/var/lib/teleton-dev/.codex
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=/etc/teleton/dev.env
+ExecStart=/usr/local/bin/node /opt/teleton-dev/teleton-dev-worker.cjs
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+InaccessiblePaths=/var/lib/teleton /etc/teleton /opt/teleton
+CPUQuota=65%
+MemoryMax=2300M
+TasksMax=200

@@ -5,6 +5,7 @@ const { pathToFileURL } = require('node:url');
 const { groupId, loadTeleton, teletonHome } = require('./teleton-group-history.cjs');
 const { createQuestionForwarder } = require('./telegram-questions.cjs');
 const { createTelegramOutbox } = require('./telegram-outbox.cjs');
+const { installTelegramDev } = require('./telegram-dev.cjs');
 
 const chatId = String(groupId);
 const checkIntervalMs = 60_000;
@@ -120,12 +121,23 @@ async function main() {
     groupCheckController;
     questionForwarder;
     restoreMessageHandler;
+    stopTelegramDev;
 
     async startAgent() {
       await super.startAgent();
       includePublicLookups(this.toolRegistry);
       const db = this.messageHandler.db;
       if (this.bridge.getMode() === 'user') {
+        if (process.env.TELETON_DEV_SOCKET) {
+          this.stopTelegramDev = installTelegramDev({
+            bridge: this.bridge,
+            pipeline: this.messagePipeline,
+            admin: this.adminHandler,
+            getConfig: () => this.config.telegram,
+            socketPath: process.env.TELETON_DEV_SOCKET,
+          });
+          console.log('Teleton development command enabled: owner private chat.');
+        }
         const handler = this.messageHandler;
         const outbox = createTelegramOutbox(db);
         this.questionForwarder = createQuestionForwarder(this.bridge, db, this.config.telegram, outbox);
@@ -299,6 +311,7 @@ async function main() {
       clearInterval(this.groupCheckTimer);
       this.groupCheckController?.abort();
       await this.groupCheck;
+      await this.stopTelegramDev?.();
       await this.questionForwarder?.stop();
       this.restoreMessageHandler?.();
       await super.stopAgent();

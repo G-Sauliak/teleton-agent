@@ -46,3 +46,19 @@ directory at `/opt/teleton` and its pinned Teleton npm dependency.
 Before deploying a new Git revision, keep a copy of the active code and a
 consistent backup of the state on the VPS. Verify startup, the dashboard,
 and any enabled extensions after restarting the service.
+
+## Development from Telegram
+
+The optional `/dev` command works in the configured owner's private chat.
+Set `TELETON_DEV_SOCKET=/run/teleton-dev.sock` in the Teleton service
+environment. Install `telegram-dev.cjs` with the Teleton runner and
+`teleton-dev-worker.cjs` under `/opt/teleton-dev`. Install the worker and socket
+units, create the unprivileged `teleton-dev` service user, and set
+`TELETON_DEV_REPOSITORY` and `TELETON_DEV_BRANCH` in `/etc/teleton/dev.env` to the
+fork's read URL and development branch. Authorize Codex under the worker's own
+`CODEX_HOME` and enable `teleton-dev.socket`.
+
+The worker checks out a fresh copy for each task. Use `/dev <task>` to start,
+`/dev status [id]` to check the result, and `/dev patch <id>` to get its patch.
+Completion is reported in the owner's private chat. The worker has no access to
+Teleton's production files. Review the patch in Git before publishing or deploying.

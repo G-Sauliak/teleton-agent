@@ -1,0 +1,12 @@
+[Unit]
+Description=Teleton local development queue socket
+
+[Socket]
+ListenStream=/run/teleton-dev.sock
+SocketUser=teleton
+SocketGroup=teleton
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
