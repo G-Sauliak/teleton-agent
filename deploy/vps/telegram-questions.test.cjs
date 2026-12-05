@@ -6,7 +6,7 @@ process.env.TELETON_PACKAGE_ROOT ??= path.resolve(__dirname, '../..');
 const { Api, load } = require('./teleton-group-history.cjs');
 const { createQuestionForwarder } = require('./telegram-questions.cjs');
 const { createTelegramOutbox } = require('./telegram-outbox.cjs');
-const { includeTelegramHistory } = require('./teleton-30s.cjs');
+const { generateGroupReply, includeTelegramHistory } = require('./teleton-30s.cjs');
 
 const bigInt = load('big-integer');
 const SQLite = load('better-sqlite3');
@@ -96,7 +96,9 @@ test('a confirmation preserves the request until the non-allowlisted recipient r
       assert.match(event.additionalContext, /В 19:00/);
       const unrelated = { ...message(22, recipientId, 'Он ответил?'), messageId: 22 };
       await hooks.runModifyingHook('message:receive', unrelated);
-      assert.equal(unrelated.additionalContext, 'Существующий контекст');
+      assert.match(unrelated.additionalContext, /^Существующий контекст/);
+      assert.match(unrelated.additionalContext, /В игре в ассоциации/);
+      assert.doesNotMatch(unrelated.additionalContext, /В 19:00|reportId/);
     } finally {
       restoreHook();
     }
@@ -109,6 +111,16 @@ test('a confirmation preserves the request until the non-allowlisted recipient r
     restore();
     db.close();
   }
+});
+
+test('group reply generation can vary the style of associations', async () => {
+  const expected = { text: 'Холодильник на ногах', message: { stopReason: 'stop' } };
+  const result = await generateGroupReply(async (_agent, request) => {
+    assert.match(request.systemPrompt, /В игре в ассоциации/);
+    assert.match(request.systemPrompt, /Чередуй такие ответы с простыми/);
+    return expected;
+  }, {}, { conversation: [{ text: 'пингвин' }] });
+  assert.equal(result, expected);
 });
 
 test('only confirmed outgoing updates enter the journal', async () => {

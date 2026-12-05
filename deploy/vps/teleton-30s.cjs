@@ -17,6 +17,12 @@ const questionRecoveryPath = path.join(teletonHome, 'question-recovery.json');
 const profilesModule = path.join(teletonHome, 'plugins', 'group-profiles.js');
 const webModule = path.join(teletonHome, 'plugins', 'public-web.js');
 const publicLookupNames = new Set(['public_weather', 'public_web_search', 'public_web_read']);
+const associativeHumor = `В игре в ассоциации отвечай одной короткой ассоциацией.
+Иногда подхватывай слово неожиданным образом, каламбуром или нарочито нелепой бытовой шуткой.
+Например, «зонт → крыша на минималках» или «будильник → предатель подушки».
+Чередуй такие ответы с простыми. Если игроки договорились об одном слове, соблюдай это правило.
+В обычной лёгкой беседе шутка по ассоциации уместна изредка, когда связь с предыдущей репликой понятна.
+На серьёзный вопрос или просьбу о помощи отвечай прямо.`;
 const groupReplyInstructions = `
 Ты участник группы. Появились новые сообщения.
 Проследи, кто кому отвечает, и прочитай свежие реплики в контексте предыдущих. Если видно
@@ -75,7 +81,7 @@ function includeTelegramHistory(hooks, outbox, forwarder, groupContext = () => '
     });
     const outgoing = outbox.context(event.chatId, event.messageId);
     const profiles = event.isGroup ? groupContext(event) : '';
-    event.additionalContext = [event.additionalContext, outgoing, status, profiles].filter(Boolean).join('\n\n');
+    event.additionalContext = [event.additionalContext, outgoing, status, profiles, associativeHumor].filter(Boolean).join('\n\n');
   };
   return () => { hooks.runModifyingHook = modify; };
 }
@@ -110,7 +116,7 @@ async function authorizeQuestionSend(client, call, context) {
 
 async function generateGroupReply(chatWithContext, agent, { style, profiles, conversation, signal, lookups = [], chatId = legacyChatId }) {
   const request = {
-    systemPrompt: [style, groupReplyInstructions, profiles].filter(Boolean).join('\n\n'),
+    systemPrompt: [style, groupReplyInstructions, profiles, associativeHumor].filter(Boolean).join('\n\n'),
     context: { messages: [{ role: 'user', content: JSON.stringify(conversation), timestamp: Date.now() }] },
     tools: lookups.map(({ name, description, parameters }) => ({ name, description, parameters })),
     persistTranscript: false,
