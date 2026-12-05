@@ -37,6 +37,7 @@ import { AgentLifecycleController } from "./app/agent-lifecycle-controller.js";
 import { deleteNestedValue, setNestedValue } from "./config/configurable-keys.js";
 
 export { chatWithContext } from "./agent/client.js";
+export { chatIsolationEnabled } from "./agent/chat-isolation.js";
 
 const log = createLogger("App");
 

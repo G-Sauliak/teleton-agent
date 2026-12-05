@@ -4,6 +4,7 @@ import type { Config } from "./config/schema.js";
 import { createLogger } from "./utils/logger.js";
 import { isHeartbeatOk, isSilentReply } from "./constants/tokens.js";
 import { sentSuccessfullyToChat } from "./agent/telegram-send-state.js";
+import { chatIsolationEnabled } from "./agent/chat-isolation.js";
 
 const log = createLogger("HeartbeatRunner");
 
@@ -61,7 +62,7 @@ export class HeartbeatRunner {
 
   private async tick(adminChatId: number): Promise<void> {
     const cfg = this.config.heartbeat;
-    if (!cfg?.enabled) return;
+    if (!cfg?.enabled || chatIsolationEnabled()) return;
 
     if (!adminChatId) return;
 

@@ -194,6 +194,7 @@ export function buildSystemPrompt(options: {
   ownerUsername?: string;
   context?: string;
   includeMemory?: boolean;
+  includeWorkspaceProfiles?: boolean;
   includeStrategy?: boolean; // Set to false to exclude business strategy
   memoryFlushWarning?: boolean;
   isHeartbeat?: boolean;
@@ -234,14 +235,15 @@ export function buildSystemPrompt(options: {
     );
   }
 
-  const identity = loadIdentity();
-  if (identity) {
-    parts.push(`\n## Identity\n${sanitizeForContext(identity)}`);
-  }
-
-  const user = loadUser();
-  if (user) {
-    parts.push(`\n## User Profile\n${sanitizeForContext(user)}`);
+  if (options.includeWorkspaceProfiles ?? true) {
+    const identity = loadIdentity();
+    if (identity) {
+      parts.push(`\n## Identity\n${sanitizeForContext(identity)}`);
+    }
+    const user = loadUser();
+    if (user) {
+      parts.push(`\n## User Profile\n${sanitizeForContext(user)}`);
+    }
   }
 
   if (options.telegramMode === "bot") {

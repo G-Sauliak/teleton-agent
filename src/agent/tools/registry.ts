@@ -27,6 +27,7 @@ import type { ToolIndex } from "./tool-index.js";
 import { getErrorMessage } from "../../utils/errors.js";
 import { createLogger } from "../../utils/logger.js";
 import { TELEGRAM_SEND_TOOLS } from "../../constants/tools.js";
+import { chatIsolationEnabled, chatToolAvailable, chatToolDenial } from "../chat-isolation.js";
 import { completeActionExecution, reserveActionExecution } from "../../memory/action-executions.js";
 import {
   buildToolNamespaceCatalog,
@@ -55,6 +56,7 @@ function getExternalMinimumAccess(
 /** Reason a tool is denied for a context — mapped to a user message by execute(). */
 type AccessDenial =
   | { kind: "mode"; mode: ToolMode }
+  | { kind: "chat-isolation" }
   | { kind: "disabled" }
   | { kind: "admin-only" }
   | { kind: "allowlist" }
@@ -234,6 +236,9 @@ export class ToolRegistry {
       chatId?: string;
     }
   ): { ok: true } | { ok: false; reason: AccessDenial } {
+    if (chatIsolationEnabled() && !chatToolAvailable(name)) {
+      return { ok: false, reason: { kind: "chat-isolation" } };
+    }
     const toolMode = this.tools.get(name)?.mode;
     if (toolMode && toolMode !== "both" && toolMode !== this.mode) {
       return { ok: false, reason: { kind: "mode", mode: toolMode } };
@@ -280,6 +285,8 @@ export class ToolRegistry {
 
   private denialMessage(name: string, reason: AccessDenial): string {
     switch (reason.kind) {
+      case "chat-isolation":
+        return `Tool "${name}" is unavailable in isolated chat context`;
       case "mode":
         return `Tool "${name}" requires ${reason.mode} mode (current: ${this.mode})`;
       case "disabled":
@@ -328,6 +335,10 @@ export class ToolRegistry {
 
     try {
       const validatedArgs = validateToolCall(this.getAll(), toolCall);
+      if (chatIsolationEnabled()) {
+        const denial = chatToolDenial(toolCall.name, validatedArgs, context);
+        if (denial) return { success: false, error: denial };
+      }
 
       return await this.executeRegistered(toolCall.name, registered, validatedArgs, context);
     } catch (error) {

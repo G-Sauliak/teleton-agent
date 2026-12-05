@@ -17,6 +17,7 @@ import {
   dispatchPluginMessage,
 } from "./plugin-events.js";
 import { createLogger } from "../utils/logger.js";
+import { chatIsolationEnabled } from "../agent/chat-isolation.js";
 
 const log = createLogger("App");
 
@@ -221,6 +222,14 @@ export class MessagePipeline {
       )
         return;
       if (adminCommand && this.deps.adminHandler.isAdmin(message.senderId)) {
+        if (chatIsolationEnabled() && ["boot", "task"].includes(adminCommand.command)) {
+          await this.deps.bridge.sendMessage({
+            chatId: message.chatId,
+            text: "Эта команда недоступна с раздельным контекстом чатов.",
+            replyToId: message.id,
+          });
+          return;
+        }
         if (adminCommand.command === "boot") {
           const bootstrapContent = this.deps.adminHandler.getBootstrapContent();
           if (bootstrapContent) message.text = bootstrapContent;

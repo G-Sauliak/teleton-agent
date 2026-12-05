@@ -565,6 +565,7 @@ export class GrammyBotBridge implements ITelegramBridge {
     if (!msg?.reply_to_message) return null;
 
     const reply = msg.reply_to_message;
+    if (reply.chat?.id !== msg.chat?.id) return null;
 
     const senderName = reply.from?.first_name || reply.from?.username || undefined;
 

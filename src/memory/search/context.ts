@@ -105,12 +105,17 @@ export class ContextBuilder {
       maxRelevantChunks,
     });
 
-    const relevantKnowledge = reorderForEdges(searchResults.knowledge.map((result) => result.text));
+    const relevantKnowledge = includeAgentMemory
+      ? reorderForEdges(searchResults.knowledge.map((result) => result.text))
+      : [];
     const relevantFeed: string[] = [];
     if (includeFeedHistory) {
       const seenIds = new Set<string>();
       const seenTexts = new Set(recentTexts);
-      for (const result of [...searchResults.currentChat, ...searchResults.otherChats]) {
+      const results = searchAllChats
+        ? [...searchResults.currentChat, ...searchResults.otherChats]
+        : searchResults.currentChat.filter((result) => result.source === chatId);
+      for (const result of results) {
         const normalized = normalizeResultText(result.text);
         if (!normalized || seenIds.has(result.id) || seenTexts.has(normalized)) continue;
         seenIds.add(result.id);

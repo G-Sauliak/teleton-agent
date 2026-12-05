@@ -47,6 +47,16 @@ Before deploying a new Git revision, keep a copy of the active code and a
 consistent backup of the state on the VPS. Verify startup, the dashboard,
 and any enabled extensions after restarting the service.
 
+## Chat isolation
+
+Build the fork, set `TELETON_PACKAGE_ROOT` to that build, and set
+`TELETON_ISOLATE_CHAT_CONTEXT=true`. The service rejects a runtime build that
+does not support isolation. The first turn uses a clean transcript for each
+chat, with recent messages and retrieval scoped to the same chat. Shared
+workspace memory, account-wide searches and the built-in shared scheduler
+are unavailable. The VPS group check and private, explicitly requested
+question delivery use their own chat-scoped records.
+
 ## Group onboarding
 
 Set `TELETON_GROUP_ONBOARDING=true` in the VPS service environment. In Telegram

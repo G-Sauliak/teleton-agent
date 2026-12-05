@@ -93,4 +93,38 @@ describe("ContextBuilder worker retrieval", () => {
 
     expect(context.relevantFeed).toEqual(["historical fallback result"]);
   });
+
+  it("drops foreign scope rows returned by the vector worker", async () => {
+    const embedder = {
+      id: "test",
+      model: "test",
+      dimensions: 2,
+      embedQuery: vi.fn(),
+      embedBatch: vi.fn(),
+    } satisfies EmbeddingProvider;
+    const search = vi.fn().mockResolvedValue({
+      knowledge: [{ id: "memory", text: "Shared memory", source: "memory", score: 1 }],
+      currentChat: [
+        { id: "current", text: "Current scope", source: "current", score: 1 },
+        { id: "wrong", text: "Wrong scope", source: "other", score: 1 },
+      ],
+      otherChats: [{ id: "another", text: "Other scope", source: "another", score: 1 }],
+      timingsMs: { knowledge: 0, currentChat: 1, otherChats: 0, total: 1 },
+    });
+    const builder = new ContextBuilder(db, embedder, true, {
+      search,
+    } as unknown as VectorSearchWorkerClient);
+    const context = await builder.buildContext({
+      query: "scope",
+      chatId: "current",
+      queryEmbedding: [1, 0],
+      searchAllChats: false,
+      includeAgentMemory: false,
+    });
+    expect(context.relevantFeed).toEqual(["Current scope"]);
+    expect(context.relevantKnowledge).toEqual([]);
+    expect(search).toHaveBeenCalledWith(
+      expect.objectContaining({ searchAllChats: false, includeKnowledge: false })
+    );
+  });
 });

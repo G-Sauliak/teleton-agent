@@ -1,5 +1,6 @@
 import { Type } from "@sinclair/typebox";
 import { readToolResultArtifact } from "../../../memory/tool-result-artifacts.js";
+import { chatIsolationEnabled } from "../../chat-isolation.js";
 import type { Tool, ToolExecutor } from "../types.js";
 
 interface ToolResultReadParams {
@@ -24,7 +25,15 @@ export const toolResultReadExecutor: ToolExecutor<ToolResultReadParams> = async 
   { artifact_id, offset = 0, limit = 10_000 },
   context
 ) => {
-  const page = readToolResultArtifact(context.db, artifact_id, context.chatId, offset, limit);
+  const sessionId = chatIsolationEnabled() ? (context.sessionId ?? "") : undefined;
+  const page = readToolResultArtifact(
+    context.db,
+    artifact_id,
+    context.chatId,
+    offset,
+    limit,
+    sessionId
+  );
   if (!page) {
     return { success: false, error: "Artifact not found, expired, or belongs to another chat." };
   }

@@ -10,6 +10,7 @@ import { randomLong } from "../../utils/gramjs-bigint.js";
 import { getGramJSErrorMessage } from "../../utils/errors.js";
 import { markdownToTelegramHtml } from "../formatting.js";
 import { TELEGRAM_MAX_MESSAGE_LENGTH } from "../../constants/limits.js";
+import { chatIsolationEnabled } from "../../agent/chat-isolation.js";
 import { compileRichMessageMarkdown } from "../outgoing-rich-message.js";
 import {
   classifyRichMessageMedia,
@@ -838,11 +839,16 @@ export class GramJSUserBridge implements ITelegramBridge {
   async fetchReplyContext(rawMsg: unknown): Promise<ReplyContext | null> {
     try {
       const msg = rawMsg as Api.Message;
+      const peer =
+        msg.replyTo instanceof Api.MessageReplyHeader ? msg.replyTo.replyToPeerId : undefined;
+      const isolate = chatIsolationEnabled();
+      if (isolate && peer && utils.getPeerId(peer) !== utils.getPeerId(msg.peerId)) return null;
       const replyMsg = await Promise.race([
         msg.getReplyMessage(),
         new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 5000)),
       ]);
       if (!replyMsg) return null;
+      if (isolate && utils.getPeerId(replyMsg.peerId) !== utils.getPeerId(msg.peerId)) return null;
 
       let senderName: string | undefined;
       try {

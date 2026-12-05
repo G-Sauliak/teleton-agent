@@ -54,14 +54,16 @@ export function readToolResultArtifact(
   artifactId: string,
   chatId: string,
   offset: number,
-  limit: number
+  limit: number,
+  sessionId?: string
 ): { content: string; offset: number; nextOffset: number | null; sizeBytes: number } | null {
   const row = db
     .prepare(
       `SELECT content, size_bytes AS sizeBytes, expires_at AS expiresAt
-       FROM tool_result_artifacts WHERE id = ? AND chat_id = ?`
+       FROM tool_result_artifacts WHERE id = ? AND chat_id = ?
+         AND (? IS NULL OR session_id = ?)`
     )
-    .get(artifactId, chatId) as
+    .get(artifactId, chatId, sessionId ?? null, sessionId ?? null) as
     { content: string; sizeBytes: number; expiresAt: number } | undefined;
   if (!row || row.expiresAt < Date.now()) return null;
 

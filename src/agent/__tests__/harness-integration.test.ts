@@ -1,6 +1,6 @@
 import { beforeEach, afterEach, afterAll, describe, it, expect, vi } from "vitest";
 import Database from "better-sqlite3";
-import { readFileSync, mkdirSync, rmSync } from "node:fs";
+import { readFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 const testHome = vi.hoisted(() => {
   const p = `/tmp/teleton-runtime-regression-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   process.env.TELETON_HOME = p;
@@ -17,12 +17,16 @@ vi.mock("@earendil-works/pi-ai/compat", async (importOriginal) => ({
 // Only model I/O and the database locator are replaced. The actual runtime,
 // preparation, registry, task store, compaction, finalizer and transcripts run.
 import { ensureSchema } from "../../memory/schema.js";
+import { ContextBuilder } from "../../memory/search/context.js";
 import { ConfigSchema } from "../../config/schema.js";
 import { AgentRuntime } from "../../agent/runtime.js";
 import { ToolRegistry } from "../../agent/tools/registry.js";
 import { getTaskStore } from "../../memory/agent/tasks.js";
 import { ScheduledTaskHandler } from "../../scheduled-tasks.js";
 import { GrammyBotBridge } from "../../telegram/bridges/bot.js";
+import { GramJSUserBridge } from "../../telegram/bridges/user.js";
+import { Api } from "telegram";
+import { toLong } from "../../utils/gramjs-bigint.js";
 import { getOrCreateSession } from "../../session/store.js";
 import {
   appendToTranscript,
@@ -106,9 +110,131 @@ afterEach(async () => {
   await flushAllTranscripts();
   mocks.db.close();
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 describe("Minimal harness regressions", () => {
+  it("only sends the current chat's messages and clean transcript to the provider", async () => {
+    vi.stubEnv("TELETON_ISOLATE_CHAT_CONTEXT", "true");
+    const configFiles = ["MEMORY.md", "USER.md", "IDENTITY.md"];
+    for (const file of configFiles)
+      writeFileSync(`${testHome}/workspace/${file}`, "SHARED_CONTEXT_TOKEN");
+    const legacy = getOrCreateSession("same-session-key");
+    appendToTranscript(legacy.sessionId, {
+      role: "user",
+      content: "OLD_TRANSCRIPT_TOKEN",
+      timestamp: 1,
+    });
+    const chat = mocks.db.prepare("INSERT INTO tg_chats (id, type) VALUES (?, 'group')");
+    const message = mocks.db.prepare(`
+      INSERT INTO tg_messages (id, chat_id, text, embedding_status, is_from_agent, timestamp)
+      VALUES ('1', ?, ?, 'disabled', 0, 1)
+    `);
+    chat.run("-101");
+    chat.run("-102");
+    message.run("-101", "orchid CHAT_ONE_TOKEN");
+    message.run("-102", "orchid CHAT_TWO_TOKEN");
+    mocks.complete.mockResolvedValue(answer("ok"));
+    const embedder = {
+      id: "noop",
+      model: "test",
+      dimensions: 0,
+      embedQuery: async () => [],
+      embedBatch: async () => [],
+    };
+    const runtime = new AgentRuntime(config(), "test soul");
+    runtime.initializeContextBuilder(embedder, new ContextBuilder(mocks.db, embedder, false));
+    try {
+      await runtime.processMessage({
+        chatId: "-101",
+        sessionKey: "same-session-key",
+        userMessage: "FIRST_TURN_TOKEN orchid",
+      });
+      await runtime.processMessage({
+        chatId: "-102",
+        sessionKey: "same-session-key",
+        userMessage: "What do I know about orchid?",
+      });
+      const requestOne = JSON.stringify(mocks.complete.mock.calls[0]?.[1]);
+      const requestTwo = JSON.stringify(mocks.complete.mock.calls[1]?.[1]);
+      expect(requestOne).toContain("CHAT_ONE_TOKEN");
+      expect(requestOne).not.toContain("CHAT_TWO_TOKEN");
+      expect(requestTwo).toContain("CHAT_TWO_TOKEN");
+      expect(requestTwo).not.toMatch(
+        /CHAT_ONE_TOKEN|FIRST_TURN_TOKEN|OLD_TRANSCRIPT_TOKEN|SHARED_CONTEXT_TOKEN/
+      );
+    } finally {
+      for (const file of configFiles) rmSync(`${testHome}/workspace/${file}`, { force: true });
+    }
+  });
+
+  it("enforces the same chat at tool execution and keeps the private question exception narrow", async () => {
+    vi.stubEnv("TELETON_ISOLATE_CHAT_CONTEXT", "true");
+    const registry = new ToolRegistry();
+    const executor = vi.fn(async () => ({ success: true }));
+    for (const name of [
+      "telegram_get_history",
+      "telegram_search_global",
+      "telegram_send_message",
+    ]) {
+      registry.register(
+        {
+          name,
+          description: "probe",
+          parameters: { type: "object", properties: { chatId: { type: "string" } } },
+        } as any,
+        executor
+      );
+    }
+    const context = { chatId: "1", isGroup: false, senderId: 1, bridge: bridge(), db: mocks.db };
+    const call = (name: string, chatId: string) => ({
+      type: "toolCall" as const,
+      id: "probe",
+      name,
+      arguments: { chatId },
+    });
+    expect(registry.passesFilters("telegram_search_global", false, "1", true)).toBe(false);
+    expect((await registry.execute(call("telegram_get_history", "2"), context)).success).toBe(
+      false
+    );
+    expect((await registry.execute(call("telegram_get_history", "1"), context)).success).toBe(true);
+    expect((await registry.execute(call("telegram_send_message", "2"), context)).success).toBe(
+      false
+    );
+    expect(
+      (
+        await registry.execute(call("telegram_send_message", "2"), {
+          ...context,
+          authorizedQuestionRecipient: "2",
+        })
+      ).success
+    ).toBe(true);
+    expect(
+      (
+        await registry.execute(call("telegram_send_message", "3"), {
+          ...context,
+          authorizedQuestionRecipient: "2",
+        })
+      ).success
+    ).toBe(false);
+    expect(executor).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not fetch an original reply from a different Telegram peer", async () => {
+    vi.stubEnv("TELETON_ISOLATE_CHAT_CONTEXT", "true");
+    const userBridge = Object.create(GramJSUserBridge.prototype) as GramJSUserBridge;
+    const peer = new Api.PeerChat({ chatId: toLong(101) });
+    const anotherPeer = new Api.PeerChat({ chatId: toLong(102) });
+    const getReplyMessage = vi.fn();
+    const result = await userBridge.fetchReplyContext({
+      peerId: peer,
+      replyTo: new Api.MessageReplyHeader({ replyToMsgId: 10, replyToPeerId: anotherPeer }),
+      getReplyMessage,
+    });
+    expect(result).toBeNull();
+    expect(getReplyMessage).not.toHaveBeenCalled();
+  });
+
   it("uses the fallback immediately when the primary quota is exhausted", async () => {
     const cfg = config();
     cfg.agent.fallbacks = [{ provider: "openai", model: "gpt-4.1", api_key: "fallback-key" }];

@@ -5,6 +5,7 @@ import type { TelegramMessage } from "./telegram/bridge.js";
 import type { TaskDependencyResolver } from "./telegram/task-dependency-resolver.js";
 import { getErrorMessage } from "./utils/errors.js";
 import { createLogger } from "./utils/logger.js";
+import { chatIsolationEnabled } from "./agent/chat-isolation.js";
 
 const log = createLogger("ScheduledTaskHandler");
 
@@ -23,6 +24,7 @@ export class ScheduledTaskHandler {
   }
 
   async execute(message: TelegramMessage): Promise<void> {
+    if (chatIsolationEnabled()) return;
     // Hoist all dynamic imports to top of function
     const { getTaskStore } = await import("./memory/agent/tasks.js");
     const { executeScheduledTask } = await import("./telegram/task-executor.js");

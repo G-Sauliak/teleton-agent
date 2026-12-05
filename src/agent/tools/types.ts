@@ -23,6 +23,8 @@ export interface ToolContext {
   turnId?: string;
   /** Stable session ID used to scope persisted tool artifacts. */
   sessionId?: string;
+  /** Recipient verified by the private question handler for one outgoing tool call. */
+  authorizedQuestionRecipient?: string;
   /** Full config for accessing API key, model, etc. (optional) */
   config?: Config;
 }

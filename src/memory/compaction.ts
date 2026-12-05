@@ -5,6 +5,7 @@ import { randomUUID } from "crypto";
 import { writeSummaryToDailyLog } from "./daily-logs.js";
 import { summarizeWithFallback } from "./ai-summarization.js";
 import { saveSessionMemory } from "../session/memory-hook.js";
+import { chatIsolationEnabled } from "../agent/chat-isolation.js";
 
 import type { SupportedProvider } from "../config/providers.js";
 import { createLogger } from "../utils/logger.js";
@@ -322,7 +323,7 @@ export async function compactAndSaveTranscript(
 
   log.info(`Creating compacted transcript: ${sessionId} → ${newSessionId}`);
 
-  if (chatId) {
+  if (chatId && !chatIsolationEnabled()) {
     await saveSessionMemory({
       oldSessionId: sessionId,
       newSessionId,

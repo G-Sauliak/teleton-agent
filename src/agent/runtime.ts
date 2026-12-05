@@ -23,6 +23,7 @@ import type { AgentResponse, ProcessMessageOptions } from "./turn-types.js";
 import { finalizeAgentResponse } from "./response-finalizer.js";
 import { executeAgentLoop } from "./loop/executor.js";
 import { prepareTurn } from "./turn-preparation.js";
+import { chatIsolationEnabled, chatSessionKey } from "./chat-isolation.js";
 
 export type { AgentResponse, ProcessMessageOptions } from "./turn-types.js";
 
@@ -65,11 +66,14 @@ export class AgentRuntime {
         maxMessages: COMPACTION_MAX_MESSAGES,
         maxTokens: Math.floor(ctx * COMPACTION_MAX_TOKENS_RATIO),
         keepRecentMessages: COMPACTION_KEEP_RECENT,
-        memoryFlushEnabled: true,
+        memoryFlushEnabled: !chatIsolationEnabled(),
         softThresholdTokens: Math.floor(ctx * COMPACTION_SOFT_THRESHOLD_RATIO),
       });
     } catch {
-      this.compactionManager = new CompactionManager(DEFAULT_COMPACTION_CONFIG);
+      this.compactionManager = new CompactionManager({
+        ...DEFAULT_COMPACTION_CONFIG,
+        memoryFlushEnabled: !chatIsolationEnabled(),
+      });
     }
   }
 
@@ -90,7 +94,10 @@ export class AgentRuntime {
         softThresholdTokens: Math.floor(contextWindow * COMPACTION_SOFT_THRESHOLD_RATIO),
       });
     } catch {
-      this.compactionManager.updateConfig(DEFAULT_COMPACTION_CONFIG);
+      this.compactionManager.updateConfig({
+        ...DEFAULT_COMPACTION_CONFIG,
+        memoryFlushEnabled: !chatIsolationEnabled(),
+      });
     }
   }
 
@@ -120,8 +127,9 @@ export class AgentRuntime {
   }
 
   async processMessage(opts: ProcessMessageOptions): Promise<AgentResponse> {
-    return this.turnCoordinator.run(opts.sessionKey ?? opts.chatId, () =>
-      this.processCoordinatedMessage(opts)
+    const sessionKey = chatSessionKey(opts.chatId, opts.sessionKey);
+    return this.turnCoordinator.run(sessionKey, () =>
+      this.processCoordinatedMessage({ ...opts, sessionKey })
     );
   }
 
@@ -226,7 +234,7 @@ export class AgentRuntime {
 
     db.prepare(`DELETE FROM tg_messages WHERE chat_id = ?`).run(chatId);
 
-    resetSession(chatId);
+    resetSession(chatSessionKey(chatId));
 
     log.info(`Cleared history for chat ${chatId}`);
   }

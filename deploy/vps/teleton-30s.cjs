@@ -2,11 +2,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { pathToFileURL } = require('node:url');
-const { groupId, loadTeleton, teletonHome } = require('./teleton-group-history.cjs');
+const { Api, groupId, load, loadTeleton, teletonHome } = require('./teleton-group-history.cjs');
 const { createQuestionForwarder } = require('./telegram-questions.cjs');
 const { createTelegramOutbox } = require('./telegram-outbox.cjs');
 const { installTelegramDev } = require('./telegram-dev.cjs');
 const { createGroupOnboarding } = require('./teleton-group-onboarding.cjs');
+const bigInt = load('big-integer');
 
 const legacyChatId = String(groupId);
 const checkIntervalMs = 60_000;
@@ -94,6 +95,19 @@ function includeManagedGroupAccess(handler, managed) {
   return () => { handler.analyzeMessage = analyze; };
 }
 
+async function authorizeQuestionSend(client, call, context) {
+  const destination = call.arguments?.chatId;
+  if (typeof destination !== 'string' || destination === String(context.chatId)) return { call, context };
+  if (!/^\d+$/.test(destination) && !/^@[a-z0-9_]{3,32}$/i.test(destination)) return null;
+  const entity = await client.getEntity(/^\d+$/.test(destination) ? bigInt(destination) : destination).catch(() => null);
+  if (!(entity instanceof Api.User) || entity.self) return null;
+  const chatId = String(entity.id);
+  return {
+    call: { ...call, arguments: { ...call.arguments, chatId } },
+    context: { ...context, authorizedQuestionRecipient: chatId },
+  };
+}
+
 async function generateGroupReply(chatWithContext, agent, { style, profiles, conversation, signal, lookups = [], chatId = legacyChatId }) {
   const request = {
     systemPrompt: [style, groupReplyInstructions, profiles].filter(Boolean).join('\n\n'),
@@ -128,7 +142,10 @@ async function generateGroupReply(chatWithContext, agent, { style, profiles, con
 }
 
 async function main() {
-  const { TeletonApp, chatWithContext } = await loadTeleton();
+  const { TeletonApp, chatWithContext, chatIsolationEnabled } = await loadTeleton();
+  if (process.env.TELETON_ISOLATE_CHAT_CONTEXT === 'true' && !chatIsolationEnabled?.()) {
+    throw Object.assign(new Error('Chat isolation requires a build of this fork'), { code: 'CHAT_ISOLATION_BUILD_REQUIRED' });
+  }
   const { groupProfileContext, renderGroupProfileContext } = await import(pathToFileURL(profilesModule).href);
   const { publicLookupTools } = await import(pathToFileURL(webModule).href);
 
@@ -143,6 +160,7 @@ async function main() {
 
     async startAgent() {
       await super.startAgent();
+      if (chatIsolationEnabled?.()) console.log('Teleton chat isolation enabled.');
       const db = this.messageHandler.db;
       includePublicLookups(this.toolRegistry, id => String(id) === legacyChatId || this.groupOnboarding?.has(id));
       if (this.bridge.getMode() === 'user') {
@@ -167,7 +185,8 @@ async function main() {
         const outbox = createTelegramOutbox(db);
         this.questionForwarder = createQuestionForwarder(this.bridge, db, this.config.telegram, outbox);
         const forwarder = this.questionForwarder;
-        const restoreSends = outbox.install(this.bridge.getClient().getClient(), handler.ownUserId);
+        const client = this.bridge.getClient().getClient();
+        const restoreSends = outbox.install(client, handler.ownUserId);
         const restoreHistory = includeTelegramHistory(handler.agent.hookRunner, outbox, forwarder, event =>
           renderGroupProfileContext(this.groupOnboarding?.profiles(event.chatId), event));
         const restoreGroupAccess = this.groupOnboarding ? includeManagedGroupAccess(handler, this.groupOnboarding) : null;
@@ -177,10 +196,16 @@ async function main() {
         const questionContext = new AsyncLocalStorage();
 
         registry.execute = async function (call, context) {
-          const result = await execute.call(this, call, context);
           const request = questionContext.getStore();
-          if (!request || call.name !== 'telegram_send_message' || !result.success || !result.data?.messageId
-            || String(context.senderId) !== String(request.senderId) || String(context.chatId) !== String(request.chatId)) return result;
+          if (!request || call.name !== 'telegram_send_message' || context.isGroup
+            || String(context.senderId) !== String(request.senderId) || String(context.chatId) !== String(request.chatId)) {
+            return execute.call(this, call, context);
+          }
+          const send = process.env.TELETON_ISOLATE_CHAT_CONTEXT === 'true'
+            ? await authorizeQuestionSend(client, call, context) : { call, context };
+          if (!send) return { success: false, error: 'The question recipient must be a Telegram user.' };
+          const result = await execute.call(this, send.call, send.context);
+          if (!result.success || !result.data?.messageId) return result;
           const status = await forwarder.trackSent(request, result.data).catch(error => {
             console.error('Teleton question could not be tracked:', error.code || error.name);
             return null;
