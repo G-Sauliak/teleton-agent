@@ -114,9 +114,13 @@ test('a confirmation preserves the request until the non-allowlisted recipient r
 });
 
 test('group reply generation can vary the style of associations', async () => {
-  const expected = { text: 'Холодильник на ногах', message: { stopReason: 'stop' } };
+  const expected = {
+    text: 'Холодильник на ногах. Всё время на холоде, а ещё и ходит.',
+    message: { stopReason: 'stop' },
+  };
   const result = await generateGroupReply(async (_agent, request) => {
     assert.match(request.systemPrompt, /В игре в ассоциации/);
+    assert.match(request.systemPrompt, /затем одним предложением объясни/);
     assert.match(request.systemPrompt, /Чередуй такие ответы с простыми/);
     return expected;
   }, {}, { conversation: [{ text: 'пингвин' }] });
