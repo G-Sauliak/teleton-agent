@@ -58,6 +58,10 @@ units, create the unprivileged `teleton-dev` service user, and set
 fork's read URL and development branch. Authorize Codex under the worker's own
 `CODEX_HOME` and enable `teleton-dev.socket`.
 
+On Ubuntu, load `teleton-dev.apparmor` as a named profile for this service.
+It permits the namespaces needed by Codex's sandbox without changing the
+host-wide AppArmor settings. The systemd unit blocks the production directories.
+
 The worker checks out a fresh copy for each task. Use `/dev <task>` to start,
 `/dev status [id]` to check the result, and `/dev patch <id>` to get its patch.
 Completion is reported in the owner's private chat. The worker has no access to

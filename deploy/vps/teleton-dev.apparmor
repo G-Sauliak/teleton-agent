@@ -1,0 +1,5 @@
+abi <abi/4.0>,
+
+profile teleton-dev flags=(unconfined) {
+  userns,
+}

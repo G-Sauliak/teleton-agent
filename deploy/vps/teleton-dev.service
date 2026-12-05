@@ -1,7 +1,7 @@
 [Unit]
 Description=Codex development worker for the Teleton fork
 Requires=teleton-dev.socket
-After=network-online.target teleton-dev.socket
+After=network-online.target teleton-dev.socket apparmor.service
 Wants=network-online.target
 
 [Service]
@@ -22,6 +22,7 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 InaccessiblePaths=/var/lib/teleton /etc/teleton /opt/teleton
+AppArmorProfile=teleton-dev
 CPUQuota=65%
 MemoryMax=2300M
 TasksMax=200
