@@ -9,6 +9,8 @@ const recipientPattern = /^@([a-z0-9_]{3,32})(?:[\s,:—–-]+|$)([\s\S]*)$/i;
 const waitingReply = /^(?:привет|здравствуй(?:те)?|секунд[ау]|одну секунд[ау]|минутку|щас|сейчас (?:гляну|посмотрю|уточню|узнаю)|я уточню|уточню|позже (?:скажу|отвечу|напишу)|погоди|подожди(?: немного)?|[👍👌🙏])(?:[.!… ]*)$/iu;
 const askIntent = /(?:спроси|узнай|разузнай|уточни|выясни|поинтересуй|задай\s+вопрос)/iu;
 const sendAndReportIntent = /(?:напиши|отправь|попроси|сходи)[\s\S]*(?:ответ\p{L}*|отч[её]т|результат|вернись|сообщи\s+мне)/iu;
+const confirmation = /^(?:(?:ну|тогда)\s+)?(?:(?:да(?:вай)?|ага|угу|ок(?:ей)?|okay|ok|хорошо|конечно|соглас[её]н(?:а)?|подтверждаю|верно|именно|можно)(?:[,\s]+(?:напиши|пиши|отправь|отправляй|сделай)(?:\s+(?:так|ему|ей|это))?)?|(?:напиши|пиши|отправь|отправляй|посылай)(?:\s+(?:пожалуйста|так|ему|ей|это)){0,3})[.!…\s]*$/iu;
+const clarificationWindowMs = 30 * 60 * 1000;
 
 function parseQuestion(text) {
   const command = text.trim();
@@ -65,6 +67,10 @@ function createQuestionForwarder(bridge, db, telegram = {}) {
     CREATE UNIQUE INDEX IF NOT EXISTS teleton_one_question_per_recipient
       ON teleton_question_requests(recipient_id)
       WHERE state IN ('sending', 'waiting', 'ready');
+    CREATE TABLE IF NOT EXISTS teleton_question_intents (
+      requester_id TEXT PRIMARY KEY,
+      expires_at INTEGER NOT NULL
+    );
   `);
   if (!db.pragma('table_info(teleton_question_requests)').some(column => column.name === 'requester_id')) {
     db.exec("ALTER TABLE teleton_question_requests ADD COLUMN requester_id TEXT NOT NULL DEFAULT ''");
@@ -86,6 +92,12 @@ function createQuestionForwarder(bridge, db, telegram = {}) {
     WHERE request_id = ? AND state = 'waiting'
   `);
   const finish = db.prepare("UPDATE teleton_question_requests SET state = ?, question = '', answer_text = NULL WHERE request_id = ?");
+  const saveIntent = db.prepare(`
+    INSERT INTO teleton_question_intents (requester_id, expires_at) VALUES (?, ?)
+    ON CONFLICT(requester_id) DO UPDATE SET expires_at = excluded.expires_at
+  `);
+  const findIntent = db.prepare('SELECT expires_at FROM teleton_question_intents WHERE requester_id = ?');
+  const clearIntent = db.prepare('DELETE FROM teleton_question_intents WHERE requester_id = ?');
 
   function serialize(action) {
     const operation = running.then(action);
@@ -243,9 +255,21 @@ function createQuestionForwarder(bridge, db, telegram = {}) {
   }
 
   return {
-    shouldTrack(message) {
-      return isTrustedPrivateMessage(message) &&
-        (askIntent.test(message.text ?? '') || sendAndReportIntent.test(message.text ?? ''));
+    trackingRequest(message) {
+      if (!isTrustedPrivateMessage(message)) return null;
+      const sender = String(message.senderId);
+      const text = (message.text ?? '').trim();
+      const now = Date.now();
+      if (askIntent.test(text) || sendAndReportIntent.test(text)) {
+        saveIntent.run(sender, now + clarificationWindowMs);
+        return message;
+      }
+      const pending = findIntent.get(sender);
+      if (pending?.expires_at >= now && (confirmation.test(text) || /^@[a-z0-9_]{3,32}$/i.test(text))) {
+        return message;
+      }
+      clearIntent.run(sender);
+      return null;
     },
     trackSent(message, data, { verify = false } = {}) {
       const sender = String(message.senderId);
@@ -270,6 +294,7 @@ function createQuestionForwarder(bridge, db, telegram = {}) {
         const owner = await client.getInputEntity(message._rawPeer ?? bigInt(sender));
         insert.run(message.id, sender, owner.accessHash.toString(), recipientId, recipient.accessHash.toString(),
           recipient.username ?? '', '', Math.floor(Date.now() / 1000), sentId, 'waiting');
+        clearIntent.run(sender);
         await checkMissedReplies(findRequest.get(message.id)).catch(() => {});
         return findRequest.get(message.id).state;
       });
@@ -282,6 +307,7 @@ function createQuestionForwarder(bridge, db, telegram = {}) {
         const text = message.text ?? '';
         const cancel = cancelPattern.exec(text.trim());
         if (cancel) {
+          clearIntent.run(sender);
           await serialize(async () => {
             const username = cancel[1];
             const pending = findPendingByUsername.get(username.toLowerCase(), sender);
@@ -294,6 +320,7 @@ function createQuestionForwarder(bridge, db, telegram = {}) {
         }
         const request = parseQuestion(text);
         if (!request || (!request.username && sender === configuredOwner && !/^\/ask\b/i.test(text.trim()))) return false;
+        clearIntent.run(sender);
         await serialize(() => ask(message, request));
         return true;
       }

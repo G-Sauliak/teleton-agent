@@ -28,6 +28,9 @@ directory at `/opt/teleton` and its pinned Teleton npm dependency.
      account to use `/ask @username question` in a private chat with Teleton.
      The configured owner can use it when the owner is also a Teleton admin.
      Replies are delivered to the account that requested the question.
+     The owner can ask in natural language and confirm the wording in the
+     same private chat. A conversation is monitored until the first matching
+     reply is delivered.
 
 4. Install `teleton.service` in systemd and verify the service starts. For a
    Codex-backed deployment, sign in as the service user and install

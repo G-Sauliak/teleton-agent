@@ -140,10 +140,9 @@ async function main() {
         handler.handleMessage = async (message) => {
           if (await forwarder.handle(message)) {
             await handler.storeTelegramMessage(message, false);
-          } else if (forwarder.shouldTrack(message)) {
-            await questionContext.run(message, () => original.call(handler, message));
           } else {
-            await original.call(handler, message);
+            const request = forwarder.trackingRequest(message);
+            await questionContext.run(request, () => original.call(handler, message));
           }
         };
         this.restoreMessageHandler = () => {
