@@ -36,6 +36,8 @@ import { MessagePipeline } from "./app/message-pipeline.js";
 import { AgentLifecycleController } from "./app/agent-lifecycle-controller.js";
 import { deleteNestedValue, setNestedValue } from "./config/configurable-keys.js";
 
+export { chatWithContext } from "./agent/client.js";
+
 const log = createLogger("App");
 
 export class TeletonApp {

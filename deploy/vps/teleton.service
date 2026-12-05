@@ -1,0 +1,30 @@
+[Unit]
+Description=Teleton Telegram agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=teleton
+Group=teleton
+WorkingDirectory=/opt/teleton
+StateDirectory=teleton
+StateDirectoryMode=0700
+UMask=0077
+Environment=TELETON_HOME=/var/lib/teleton/data
+Environment=TELETON_PACKAGE_ROOT=/opt/teleton/node_modules/teleton
+Environment=TELETON_GROUP_PROFILE_WORKER=/opt/teleton/teleton-group-profiles.cjs
+EnvironmentFile=-/etc/teleton/vps.env
+Environment=TELETON_WEBUI_ENABLED=true
+Environment=TELETON_WEBUI_HOST=127.0.0.1
+Environment=TELETON_API_ENABLED=false
+ExecStart=/usr/local/bin/node /opt/teleton/teleton-30s.cjs
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+NoNewPrivileges=true
+ProtectSystem=strict
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

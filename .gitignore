@@ -26,6 +26,16 @@ wallet.json
 *.db
 telegram_session.txt
 telegram-offset.json
+teleton-data/
+*.db-wal
+*.db-shm
+*.pem
+auth.json
+group-conversation-profiles.json
+question-recovery.json
+.secrets/
+.env.*
+!.env.example
 .reference/
 
 # Specs & working docs (local only)
