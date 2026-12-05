@@ -5,6 +5,8 @@ const test = require('node:test');
 process.env.TELETON_PACKAGE_ROOT ??= path.resolve(__dirname, '../..');
 const { Api, load } = require('./teleton-group-history.cjs');
 const { createQuestionForwarder } = require('./telegram-questions.cjs');
+const { createTelegramOutbox } = require('./telegram-outbox.cjs');
+const { includeTelegramHistory } = require('./teleton-30s.cjs');
 
 const bigInt = load('big-integer');
 const SQLite = load('better-sqlite3');
@@ -16,6 +18,8 @@ const message = (id, senderId, text) => ({ id, senderId, chatId: String(senderId
 test('a confirmation preserves the request until the non-allowlisted recipient replies', async () => {
   const db = new SQLite(':memory:');
   const deliveries = [];
+  const date = Math.floor(Date.now() / 1000);
+  const outbox = createTelegramOutbox(db);
   const client = {
     async getEntity() {
       return new Api.User({ id: bigInt(recipientId), accessHash: bigInt(111), username: 'test_recipient' });
@@ -24,19 +28,24 @@ test('a confirmation preserves the request until the non-allowlisted recipient r
       return new Api.InputPeerUser({ userId: bigInt(ownerId), accessHash: bigInt(222) });
     },
     async *iterMessages() {},
+    async getMessages() {
+      return [{ id: 20, date, out: true, replyToMsgId: 2, message: deliveries[0].message }];
+    },
     async invoke(request) {
       deliveries.push(request);
+      return new Api.UpdateShortSentMessage({ id: 20, date, out: true, pts: 1, ptsCount: 1 });
     },
   };
+  const restore = outbox.install(client, '10000');
   const bridge = { getClient: () => ({ getClient: () => client }) };
-  let forwarder = createQuestionForwarder(bridge, db, owner);
+  let forwarder = createQuestionForwarder(bridge, db, owner, outbox);
   try {
     const request = message(1, ownerId, 'Узнай у брата, во сколько встреча, и пришли ответ');
     assert.equal(await forwarder.handle(request), false);
     assert.equal(forwarder.trackingRequest(request), request);
 
     await forwarder.stop();
-    forwarder = createQuestionForwarder(bridge, db, owner);
+    forwarder = createQuestionForwarder(bridge, db, owner, outbox);
     const confirm = message(2, ownerId, 'Да');
     assert.equal(forwarder.trackingRequest(confirm), confirm);
     assert.equal(await forwarder.trackSent(confirm, { chatId: '@test_recipient', messageId: 10 }), 'waiting');
@@ -50,12 +59,76 @@ test('a confirmation preserves the request until the non-allowlisted recipient r
     assert.match(deliveries[0].message, /В 19:00/);
     assert.equal(await forwarder.handle(message(14, recipientId, 'Ты на месте?')), false);
     assert.equal(deliveries.length, 1);
+    const readStatus = db.prepare(`
+      SELECT state, sent_id, sent_source, answer_id, answer_source, reported_id, reported_source
+      FROM teleton_question_requests WHERE request_id = 2
+    `);
+    assert.deepEqual(readStatus.get(), {
+      state: 'done', sent_id: 10, sent_source: 'telegram_tool', answer_id: 13,
+      answer_source: 'telegram_update', reported_id: 20, reported_source: 'telegram_send',
+    });
+
+    await forwarder.stop();
+    db.exec("UPDATE teleton_question_requests SET state = 'ready', reported_id = NULL, reported_source = NULL");
+    forwarder = createQuestionForwarder(bridge, db, owner, outbox);
+    await forwarder.resume();
+    assert.equal(readStatus.get().reported_id, 20);
+    assert.equal(deliveries.length, 1);
+    await forwarder.stop();
+    db.exec('UPDATE teleton_question_requests SET reported_id = NULL, reported_source = NULL');
+    db.exec('DELETE FROM teleton_outgoing_messages');
+    forwarder = createQuestionForwarder(bridge, db, owner, outbox);
+    await forwarder.resume();
+    assert.equal(readStatus.get().reported_source, 'telegram_history');
+    assert.equal(deliveries.length, 1);
+    assert.match(outbox.context(ownerId, 21), /В 19:00/);
+    assert.equal(outbox.context(recipientId, 21), '');
+    assert.equal(outbox.context(ownerId, 20), '');
+
+    const hooks = { async runModifyingHook(_name, event) { event.additionalContext = 'Существующий контекст'; } };
+    const restoreHook = includeTelegramHistory(hooks, outbox, forwarder);
+    try {
+      const event = { ...message(21, ownerId, 'Он ответил?'), messageId: 21 };
+      await hooks.runModifyingHook('message:receive', event);
+      assert.match(event.additionalContext, /Существующий контекст/);
+      assert.match(event.additionalContext, /передано в этот чат/);
+      assert.match(event.additionalContext, /"reportId":20/);
+      assert.match(event.additionalContext, /В 19:00/);
+      const unrelated = { ...message(22, recipientId, 'Он ответил?'), messageId: 22 };
+      await hooks.runModifyingHook('message:receive', unrelated);
+      assert.equal(unrelated.additionalContext, 'Существующий контекст');
+    } finally {
+      restoreHook();
+    }
 
     assert.equal(forwarder.trackingRequest(request), request);
     assert.equal(forwarder.trackingRequest(message(15, ownerId, 'Какая погода?')), null);
     assert.equal(forwarder.trackingRequest(message(16, ownerId, 'Да')), null);
   } finally {
     await forwarder.stop();
+    restore();
+    db.close();
+  }
+});
+
+test('only confirmed outgoing updates enter the journal', async () => {
+  const db = new SQLite(':memory:');
+  const outbox = createTelegramOutbox(db);
+  const peer = new Api.PeerUser({ userId: bigInt(ownerId) });
+  const destination = new Api.InputPeerUser({ userId: bigInt(ownerId), accessHash: bigInt(222) });
+  const update = (id, out) => new Api.UpdateNewMessage({
+    message: new Api.Message({ id, out, peerId: peer, message: `Test ${id}`, date: 50 }),
+  });
+  const client = { async invoke() { return { updates: [update(8, true), update(9, false)] }; } };
+  const restore = outbox.install(client, '10000');
+  try {
+    await client.invoke(new Api.messages.ForwardMessages({ toPeer: destination, id: [4], randomId: [bigInt(1)] }));
+    assert.match(outbox.context(ownerId, 10), /Test 8/);
+    assert.doesNotMatch(outbox.context(ownerId, 10), /Test 9/);
+    await client.invoke(new Api.messages.SendMessage({ peer: destination, message: 'Scheduled', scheduleDate: 60 }));
+    assert.equal(db.prepare('SELECT count(*) AS total FROM teleton_outgoing_messages').get().total, 1);
+  } finally {
+    restore();
     db.close();
   }
 });

@@ -4,6 +4,7 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 const { pathToFileURL } = require('node:url');
 const { groupId, loadTeleton, teletonHome } = require('./teleton-group-history.cjs');
 const { createQuestionForwarder } = require('./telegram-questions.cjs');
+const { createTelegramOutbox } = require('./telegram-outbox.cjs');
 
 const chatId = String(groupId);
 const checkIntervalMs = 60_000;
@@ -60,6 +61,21 @@ function includePublicLookups(registry) {
   };
 }
 
+function includeTelegramHistory(hooks, outbox, forwarder) {
+  const modify = hooks.runModifyingHook;
+  hooks.runModifyingHook = async function (name, event) {
+    await modify.call(this, name, event);
+    if (name !== 'message:receive' || event.block || !event.messageId) return;
+    const status = await forwarder.statusContext(event).catch(error => {
+      console.error('Teleton question status lookup failed:', error.code || error.name);
+      return '';
+    });
+    const outgoing = outbox.context(event.chatId, event.messageId);
+    event.additionalContext = [event.additionalContext, outgoing, status].filter(Boolean).join('\n\n');
+  };
+  return () => { hooks.runModifyingHook = modify; };
+}
+
 async function generateGroupReply(chatWithContext, agent, { style, profiles, conversation, signal, lookups = [] }) {
   const request = {
     systemPrompt: [style, groupReplyInstructions, profiles].filter(Boolean).join('\n\n'),
@@ -110,9 +126,12 @@ async function main() {
       includePublicLookups(this.toolRegistry);
       const db = this.messageHandler.db;
       if (this.bridge.getMode() === 'user') {
-        this.questionForwarder = createQuestionForwarder(this.bridge, db, this.config.telegram);
-        const forwarder = this.questionForwarder;
         const handler = this.messageHandler;
+        const outbox = createTelegramOutbox(db);
+        this.questionForwarder = createQuestionForwarder(this.bridge, db, this.config.telegram, outbox);
+        const forwarder = this.questionForwarder;
+        const restoreSends = outbox.install(this.bridge.getClient().getClient(), handler.ownUserId);
+        const restoreHistory = includeTelegramHistory(handler.agent.hookRunner, outbox, forwarder);
         const original = handler.handleMessage;
         const registry = this.toolRegistry;
         const execute = registry.execute;
@@ -133,7 +152,9 @@ async function main() {
             data: {
               ...result.data,
               replyFollowup: status,
-              replyFollowupNote: 'Reply tracking is active. The requester will receive the reply automatically as soon as it arrives.',
+              replyFollowupNote: status === 'done'
+                ? 'A reply has already been found and reported to the requester.'
+                : 'The reply is being tracked and will be reported automatically.',
             },
           };
         };
@@ -148,6 +169,8 @@ async function main() {
         this.restoreMessageHandler = () => {
           handler.handleMessage = original;
           registry.execute = execute;
+          restoreHistory();
+          restoreSends();
         };
         const resumeQuestions = async () => {
           try {
@@ -276,8 +299,8 @@ async function main() {
       clearInterval(this.groupCheckTimer);
       this.groupCheckController?.abort();
       await this.groupCheck;
-      this.restoreMessageHandler?.();
       await this.questionForwarder?.stop();
+      this.restoreMessageHandler?.();
       await super.stopAgent();
     }
   }
@@ -306,9 +329,9 @@ async function main() {
 
 if (require.main === module) {
   main().catch(error => {
-    console.error('Teleton startup failed:', error.name);
+    console.error('Teleton startup failed:', error.code || error.name);
     process.exit(1);
   });
 }
 
-module.exports = { generateGroupReply, includePublicLookups };
+module.exports = { generateGroupReply, includePublicLookups, includeTelegramHistory };
