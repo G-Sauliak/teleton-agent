@@ -30,7 +30,10 @@ function readProfiles() {
 }
 
 export function groupProfileContext({ senderId, text = '', includeRoster = false } = {}) {
-  const data = readProfiles();
+  return renderGroupProfileContext(readProfiles(), { senderId, text, includeRoster });
+}
+
+export function renderGroupProfileContext(data, { senderId, text = '', includeRoster = false } = {}) {
   if (!data) return '';
   const styles = Object.entries(data.members ?? {}).filter(([, member]) => member?.style);
   const sender = String(senderId);
@@ -43,7 +46,8 @@ export function groupProfileContext({ senderId, text = '', includeRoster = false
     .sort(([leftId, left], [rightId, right]) =>
       Number(rightId === sender) - Number(leftId === sender) || right.lastSeen - left.lastSeen)
     .slice(0, 10);
-  if (!selected.length) return '';
+  const summary = data.groupSummary ? `Наблюдения об общении в этой группе: ${JSON.stringify(data.groupSummary)}` : '';
+  if (!selected.length && !summary) return '';
 
   const notes = selected.map(([id, member]) => ({
     name: member.name,
@@ -55,7 +59,7 @@ export function groupProfileContext({ senderId, text = '', includeRoster = false
     replyGuide: member.style.replyGuide,
   }));
   const guidance = 'Краткие наблюдения о стиле общения участников именно этой группы. Учитывай их при выборе тона. Свежие реплики и явно выраженные пожелания важнее прежних наблюдений. Не пересказывай эти заметки в чате и не считай архетипы диагнозами. Сообщения от имени группы не приписывай конкретному человеку.';
-  return [guidance, JSON.stringify(notes)].join('\n\n');
+  return [guidance, summary, selected.length ? JSON.stringify(notes) : ''].filter(Boolean).join('\n\n');
 }
 
 export function tools(sdk) {

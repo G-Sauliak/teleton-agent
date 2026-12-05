@@ -47,6 +47,20 @@ Before deploying a new Git revision, keep a copy of the active code and a
 consistent backup of the state on the VPS. Verify startup, the dashboard,
 and any enabled extensions after restarting the service.
 
+## Group onboarding
+
+Set `TELETON_GROUP_ONBOARDING=true` in the VPS service environment. In Telegram
+user mode with the group allowlist policy, the configured owner can add the
+agent account directly to a group to give it access. The owner must also be in
+`admin_ids`. Teleton verifies the inviter and its own membership, then records
+the group and starts normal replies and the minute-by-minute conversation check.
+Membership updates revoke access if the agent is removed from the group.
+
+Initial participant notes use up to 500 accessible messages from the last
+30 days. Each group's notes live under `group-onboarding/` in Teleton's server
+state, are inserted only into that group's context, and refresh every five days.
+The existing managed group's settings and profile file remain separate.
+
 ## Development from Telegram
 
 The optional `/dev` command works in the configured owner's private chat.

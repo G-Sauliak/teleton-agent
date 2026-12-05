@@ -6,8 +6,9 @@ const { groupId, loadTeleton, teletonHome } = require('./teleton-group-history.c
 const { createQuestionForwarder } = require('./telegram-questions.cjs');
 const { createTelegramOutbox } = require('./telegram-outbox.cjs');
 const { installTelegramDev } = require('./telegram-dev.cjs');
+const { createGroupOnboarding } = require('./teleton-group-onboarding.cjs');
 
-const chatId = String(groupId);
+const legacyChatId = String(groupId);
 const checkIntervalMs = 60_000;
 const cursorPath = path.join(teletonHome, 'workspace', 'memory', 'group-conversation-state.json');
 const soulPath = path.join(teletonHome, 'workspace', 'SOUL.md');
@@ -16,7 +17,7 @@ const profilesModule = path.join(teletonHome, 'plugins', 'group-profiles.js');
 const webModule = path.join(teletonHome, 'plugins', 'public-web.js');
 const publicLookupNames = new Set(['public_weather', 'public_web_search', 'public_web_read']);
 const groupReplyInstructions = `
-Ты участник приватной группы. Появились новые сообщения.
+Ты участник группы. Появились новые сообщения.
 Проследи, кто кому отвечает, и прочитай свежие реплики в контексте предыдущих. Если видно
 иронию, отсылку или скрытый вопрос, учти подсказки из беседы. Не приписывай людям мотивы,
 которые из реплик не следуют. Если подтекст неоднозначен, выбери нейтральное прочтение.
@@ -48,12 +49,12 @@ function saveGroupCursor(cursor, lastSeenId, lastReplyAt) {
   fs.renameSync(temporary, cursorPath);
 }
 
-function includePublicLookups(registry) {
+function includePublicLookups(registry, isManagedGroup = id => String(id) === legacyChatId) {
   const getCoreTools = registry.getCoreTools.bind(registry);
   registry.getCoreTools = (...context) => {
     const [isGroup, incomingChatId, isAdmin] = context;
     const core = getCoreTools(...context);
-    if (isGroup ? String(incomingChatId) !== chatId : !isAdmin) return core;
+    if (isGroup ? !isManagedGroup(incomingChatId) : !isAdmin) return core;
 
     const lookups = registry.getAll().filter(tool =>
       publicLookupNames.has(tool.name) && registry.passesFilters(tool.name, ...context));
@@ -62,7 +63,7 @@ function includePublicLookups(registry) {
   };
 }
 
-function includeTelegramHistory(hooks, outbox, forwarder) {
+function includeTelegramHistory(hooks, outbox, forwarder, groupContext = () => '') {
   const modify = hooks.runModifyingHook;
   hooks.runModifyingHook = async function (name, event) {
     await modify.call(this, name, event);
@@ -72,12 +73,28 @@ function includeTelegramHistory(hooks, outbox, forwarder) {
       return '';
     });
     const outgoing = outbox.context(event.chatId, event.messageId);
-    event.additionalContext = [event.additionalContext, outgoing, status].filter(Boolean).join('\n\n');
+    const profiles = event.isGroup ? groupContext(event) : '';
+    event.additionalContext = [event.additionalContext, outgoing, status, profiles].filter(Boolean).join('\n\n');
   };
   return () => { hooks.runModifyingHook = modify; };
 }
 
-async function generateGroupReply(chatWithContext, agent, { style, profiles, conversation, signal, lookups = [] }) {
+function includeManagedGroupAccess(handler, managed) {
+  const analyze = handler.analyzeMessage;
+  handler.analyzeMessage = function (message) {
+    const config = this.config;
+    if (!message.isGroup || !managed.has(message.chatId)) return analyze.call(this, message);
+    this.config = { ...config, group_allow_from: [...config.group_allow_from, Number(message.chatId)] };
+    try {
+      return analyze.call(this, message);
+    } finally {
+      this.config = config;
+    }
+  };
+  return () => { handler.analyzeMessage = analyze; };
+}
+
+async function generateGroupReply(chatWithContext, agent, { style, profiles, conversation, signal, lookups = [], chatId = legacyChatId }) {
   const request = {
     systemPrompt: [style, groupReplyInstructions, profiles].filter(Boolean).join('\n\n'),
     context: { messages: [{ role: 'user', content: JSON.stringify(conversation), timestamp: Date.now() }] },
@@ -112,7 +129,7 @@ async function generateGroupReply(chatWithContext, agent, { style, profiles, con
 
 async function main() {
   const { TeletonApp, chatWithContext } = await loadTeleton();
-  const { groupProfileContext } = await import(pathToFileURL(profilesModule).href);
+  const { groupProfileContext, renderGroupProfileContext } = await import(pathToFileURL(profilesModule).href);
   const { publicLookupTools } = await import(pathToFileURL(webModule).href);
 
   class TeletonWithGroupChecks extends TeletonApp {
@@ -122,11 +139,12 @@ async function main() {
     questionForwarder;
     restoreMessageHandler;
     stopTelegramDev;
+    groupOnboarding;
 
     async startAgent() {
       await super.startAgent();
-      includePublicLookups(this.toolRegistry);
       const db = this.messageHandler.db;
+      includePublicLookups(this.toolRegistry, id => String(id) === legacyChatId || this.groupOnboarding?.has(id));
       if (this.bridge.getMode() === 'user') {
         if (process.env.TELETON_DEV_SOCKET) {
           this.stopTelegramDev = installTelegramDev({
@@ -139,11 +157,20 @@ async function main() {
           console.log('Teleton development command enabled: owner private chat.');
         }
         const handler = this.messageHandler;
+        if (process.env.TELETON_GROUP_ONBOARDING === 'true') {
+          this.groupOnboarding = createGroupOnboarding({
+            bridge: this.bridge, db, getConfig: () => this.config.telegram,
+            legacyGroupId: groupId, selfId: handler.ownUserId,
+          });
+          console.log('Teleton group onboarding enabled: verified owner invitations.');
+        }
         const outbox = createTelegramOutbox(db);
         this.questionForwarder = createQuestionForwarder(this.bridge, db, this.config.telegram, outbox);
         const forwarder = this.questionForwarder;
         const restoreSends = outbox.install(this.bridge.getClient().getClient(), handler.ownUserId);
-        const restoreHistory = includeTelegramHistory(handler.agent.hookRunner, outbox, forwarder);
+        const restoreHistory = includeTelegramHistory(handler.agent.hookRunner, outbox, forwarder, event =>
+          renderGroupProfileContext(this.groupOnboarding?.profiles(event.chatId), event));
+        const restoreGroupAccess = this.groupOnboarding ? includeManagedGroupAccess(handler, this.groupOnboarding) : null;
         const original = handler.handleMessage;
         const registry = this.toolRegistry;
         const execute = registry.execute;
@@ -180,6 +207,7 @@ async function main() {
         };
         this.restoreMessageHandler = () => {
           handler.handleMessage = original;
+          restoreGroupAccess?.();
           registry.execute = execute;
           restoreHistory();
           restoreSends();
@@ -213,7 +241,7 @@ async function main() {
                m.media_type AS mediaType, m.is_from_agent AS isAgent, u.username, u.first_name AS firstName,
                CAST(m.reply_to_id AS INTEGER) AS replyTo
         FROM tg_messages m LEFT JOIN tg_users u ON u.id = m.sender_id
-        WHERE m.chat_id = ? AND CAST(m.id AS INTEGER) BETWEEN 1 AND ?
+        WHERE m.chat_id = ? AND CAST(m.id AS INTEGER) BETWEEN 1 AND ? AND m.timestamp >= ?
         ORDER BY CAST(m.id AS INTEGER) DESC LIMIT 20
       `);
       const existingReply = db.prepare(`
@@ -221,30 +249,39 @@ async function main() {
         WHERE chat_id = ? AND is_from_agent = 1 AND (reply_to_id = ? OR CAST(id AS INTEGER) > ?)
         ORDER BY timestamp DESC LIMIT 1
       `);
-      if (groupId === null) return;
+      if (groupId === null && !this.groupOnboarding) return;
       this.groupCheckController = new AbortController();
       const shutdown = this.groupCheckController.signal;
-      let lastDeliveredId = 0;
-      let lastError;
+      const lastDelivered = new Map();
+      const lastErrors = new Map();
 
-      const participate = async () => {
-        const { telegram } = this.config;
-        if (telegram.group_policy !== 'allowlist' || !telegram.group_allow_from.includes(groupId)) return;
-
+      const legacyGroup = () => {
+        const active = () => groupId !== null && this.config.telegram.group_policy === 'allowlist'
+          && this.config.telegram.group_allow_from.includes(groupId);
+        if (!active()) return null;
         const cursor = JSON.parse(fs.readFileSync(cursorPath, 'utf8'));
         if (!Number.isSafeInteger(cursor.lastSeenId) || !Number.isSafeInteger(cursor.enabledAtUnix)) {
           throw Object.assign(new Error('Invalid group history cursor'), { code: 'INVALID_GROUP_CURSOR' });
         }
-        const lastSeenId = Math.max(cursor.lastSeenId, lastDeliveredId);
+        return {
+          ...cursor, chatId: legacyChatId, epoch: cursor.enabledAtUnix, active,
+          save: (id, when) => saveGroupCursor(cursor, id, when),
+        };
+      };
+
+      const participate = async (cursor) => {
+        const { chatId } = cursor;
+        const last = lastDelivered.get(chatId);
+        const lastSeenId = Math.max(cursor.lastSeenId, last?.epoch === cursor.epoch ? last.id : 0);
         const newest = latestIncoming.get(chatId, cursor.enabledAtUnix, lastSeenId);
         if (!newest) return;
         const replied = existingReply.get(chatId, String(newest.id), newest.id);
         if (replied) {
-          saveGroupCursor(cursor, newest.id, replied.timestamp);
+          cursor.save(newest.id, replied.timestamp);
           return;
         }
 
-        const conversation = recentMessages.all(chatId, newest.id).reverse().map(message => ({
+        const conversation = recentMessages.all(chatId, newest.id, chatId === legacyChatId ? 0 : cursor.enabledAtUnix).reverse().map(message => ({
           id: message.id,
           replyTo: message.replyTo ?? undefined,
           speaker: message.isAgent ? 'ты' : message.username ? `@${message.username}`
@@ -255,8 +292,11 @@ async function main() {
         }));
         const soul = fs.readFileSync(soulPath, 'utf8');
         const style = soul.split('\n## Your Style\n')[1]?.split('\n## ')[0]?.trim();
-        const profiles = groupProfileContext({ senderId: newest.senderId, includeRoster: true });
+        const profileOptions = { senderId: newest.senderId, includeRoster: true };
+        const profiles = chatId === legacyChatId ? groupProfileContext(profileOptions)
+          : renderGroupProfileContext(this.groupOnboarding.profiles(chatId), profileOptions);
         const response = await generateGroupReply(chatWithContext, this.config.agent, {
+          chatId,
           style,
           profiles,
           conversation,
@@ -265,18 +305,19 @@ async function main() {
             this.toolRegistry.passesFilters(tool.name, true, chatId, false, Number(newest.senderId))),
         });
         shutdown.throwIfAborted();
+        if (!cursor.active()) return;
         const text = response.text.trim();
         if (response.message.stopReason !== 'stop' || !text) {
           throw Object.assign(new Error('No complete group reply'), { code: 'GROUP_REPLY_INCOMPLETE' });
         }
         if (/^(?:NO_ACTION|__SILENT__)$/i.test(text) || existingReply.get(chatId, String(newest.id), newest.id)) {
-          saveGroupCursor(cursor, newest.id, cursor.lastAutonomousReplyAtUnix);
+          cursor.save(newest.id, cursor.lastAutonomousReplyAtUnix);
           return;
         }
 
         const reply = text.slice(0, 500);
-        const sent = await this.bridge.sendMessage({ chatId, text: reply, replyToId: newest.id });
-        lastDeliveredId = newest.id;
+        const sent = await this.bridge.sendMessage({ chatId, text: reply, replyToId: newest.id, _rawPeer: cursor.peer });
+        lastDelivered.set(chatId, { epoch: cursor.epoch, id: newest.id });
         await this.messageHandler.storeTelegramMessage({
           id: sent.id,
           chatId,
@@ -288,17 +329,33 @@ async function main() {
           replyToId: newest.id,
           hasMedia: false,
         }, true);
-        saveGroupCursor(cursor, newest.id, sent.date);
+        cursor.save(newest.id, sent.date);
       };
 
+      const checkGroups = async () => {
+        const groups = this.groupOnboarding?.groups() ?? [];
+        try {
+          const legacy = legacyGroup();
+          if (legacy) groups.push(legacy);
+        } catch (error) {
+          console.error('Teleton group cursor failed:', error.code || error.name);
+        }
+        for (const cursor of groups) {
+          if (shutdown.aborted) return;
+          try {
+            await participate(cursor);
+            lastErrors.delete(cursor.chatId);
+          } catch (error) {
+            const kind = error.code || error.name;
+            if (!shutdown.aborted && lastErrors.get(cursor.chatId) !== kind) console.error('Teleton group check failed:', kind);
+            lastErrors.set(cursor.chatId, kind);
+          }
+        }
+      };
       this.groupCheckTimer = setInterval(() => {
         if (this.groupCheck) return;
-        this.groupCheck = participate().then(() => {
-          lastError = undefined;
-        }).catch(error => {
-          const kind = error.code || error.name;
-          if (!shutdown.aborted && lastError !== kind) console.error('Teleton group check failed:', kind);
-          lastError = kind;
+        this.groupCheck = checkGroups().catch(error => {
+          if (!shutdown.aborted) console.error('Teleton group check failed:', error.code || error.name);
         }).finally(() => {
           this.groupCheck = undefined;
         });
@@ -311,6 +368,8 @@ async function main() {
       clearInterval(this.groupCheckTimer);
       this.groupCheckController?.abort();
       await this.groupCheck;
+      await this.groupOnboarding?.stop();
+      this.groupOnboarding = undefined;
       await this.stopTelegramDev?.();
       await this.questionForwarder?.stop();
       this.restoreMessageHandler?.();
@@ -347,4 +406,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { generateGroupReply, includePublicLookups, includeTelegramHistory };
+module.exports = { generateGroupReply, includePublicLookups, includeTelegramHistory, includeManagedGroupAccess };
