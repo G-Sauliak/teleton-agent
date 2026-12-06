@@ -69,6 +69,11 @@ For competitive chess, install Stockfish on the VPS and set
 The agent publishes only the move calculated for its own side, or a short
 status when a position needs clarification or the game is over.
 
+The owner can create, list and cancel one-time reminders in the agent's
+private Telegram chat. Calendar times default to the service's time zone.
+Telegram stores and delivers each reminder through that chat's scheduled
+message queue.
+
 ## Group onboarding
 
 Set `TELETON_GROUP_ONBOARDING=true` in the VPS service environment. In Telegram

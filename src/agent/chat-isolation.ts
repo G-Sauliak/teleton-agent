@@ -25,6 +25,7 @@ const publicOrSessionTools = new Set([
   "tool_search",
   "tool_result_read",
   "chess_move",
+  "telegram_reminder",
 ]);
 
 export function chatIsolationEnabled(): boolean {

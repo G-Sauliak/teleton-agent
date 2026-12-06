@@ -18,6 +18,17 @@ interface ScheduleMessageParams {
   scheduleDate: string; // ISO 8601 string
 }
 
+export function sendTelegramScheduledText(
+  client: ReturnType<typeof getClient>,
+  peer: Api.TypeEntityLike,
+  text: string,
+  scheduleDate: number
+) {
+  return client.invoke(
+    new Api.messages.SendMessage({ peer, message: text, scheduleDate, randomId: randomLong() })
+  );
+}
+
 /**
  * Tool definition for scheduling Telegram messages
  */
@@ -82,32 +93,18 @@ export const telegramScheduleMessageExecutor: ToolExecutor<ScheduleMessageParams
     const gramJsClient = getClient(context.bridge);
 
     // Get chat entity
-    const entity = await gramJsClient.getEntity(chatId);
-
-    // Send scheduled message using GramJS
-    const result = await gramJsClient.invoke(
-      new Api.messages.SendMessage({
-        peer: entity,
-        message: text,
-        scheduleDate: scheduleTimestamp,
-        randomId: randomLong(),
-      })
-    );
-
-    const messageId =
-      result instanceof Api.Updates && result.updates.length > 0
-        ? ((
-            result.updates.find(
-              (u): u is Api.UpdateNewMessage => u.className === "UpdateNewMessage"
-            ) as Api.UpdateNewMessage | undefined
-          )?.message?.id ?? null)
-        : null;
+    const peer = await gramJsClient.getEntity(chatId);
+    const result = await sendTelegramScheduledText(gramJsClient, peer, text, scheduleTimestamp);
+    const update =
+      "updates" in result &&
+      (result.updates.find((item) => item instanceof Api.UpdateNewScheduledMessage) ??
+        result.updates.find((item) => item instanceof Api.UpdateNewMessage));
     return {
       success: true,
       data: {
         chatId,
         scheduledFor: new Date(scheduleTimestamp * 1000).toISOString(),
-        messageId,
+        messageId: update ? update.message.id : null,
       },
     };
   } catch (error) {

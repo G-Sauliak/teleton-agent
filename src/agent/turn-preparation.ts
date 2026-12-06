@@ -325,6 +325,29 @@ export async function prepareTurn(
     );
   }
   if (relevantContext) contextParts.push(relevantContext);
+  if (
+    !opts.isGuest &&
+    deps.toolRegistry?.passesFilters(
+      "telegram_reminder",
+      effectiveIsGroup,
+      chatId,
+      isAdmin,
+      toolContext?.senderId
+    )
+  ) {
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const localNow = new Intl.DateTimeFormat("en-GB", {
+      dateStyle: "full",
+      timeStyle: "long",
+      timeZone,
+    }).format();
+    contextParts.push(
+      `Reminder time reference: ${localNow} (${timeZone}). Use this local zone for calendar times unless the user specifies another. ` +
+        "Use telegram_reminder for one-time reminders requested by this user. Confirm the local date and time after Telegram queues the reminder. " +
+        "A direct request to remind the user in this chat is authorization to queue that reminder. " +
+        "For recurring requests, explain that this tool supports one-time reminders only."
+    );
+  }
   const additionalContext = contextParts.join("\n\n");
 
   const compactionConfig = deps.compactionManager.getConfig();
