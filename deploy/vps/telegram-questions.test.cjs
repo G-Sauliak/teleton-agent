@@ -7,6 +7,7 @@ const { Api, load } = require('./teleton-group-history.cjs');
 const { createQuestionForwarder } = require('./telegram-questions.cjs');
 const { createTelegramOutbox } = require('./telegram-outbox.cjs');
 const { generateGroupReply, includeTelegramHistory, prepareGroupReplyLookup } = require('./teleton-30s.cjs');
+const { deliverGroupExpression, parseGroupExpression } = require('./telegram-group-expressions.cjs');
 
 const bigInt = load('big-integer');
 const SQLite = load('better-sqlite3');
@@ -150,6 +151,79 @@ test('a group chess move is published directly from the engine', async () => {
   });
   assert.equal(calls, 1);
   assert.equal(reply.text, 'Qh4#');
+});
+
+test('a group expression replaces text when available', async () => {
+  const response = {
+    text: 'лишний комментарий',
+    message: { stopReason: 'toolUse', content: [
+      { type: 'toolCall', name: 'group_expression', arguments: { format: 'sticker', mood: 'side_eye' } },
+    ] },
+  };
+  const options = { conversation: [{ text: 'ну да, так и поверил' }] };
+  const result = await generateGroupReply(async (_agent, request) => {
+    assert.ok(request.tools.some(tool => tool.name === 'group_expression'));
+    return response;
+  }, {}, { ...options, expressions: true });
+  assert.deepEqual(result.expression, { format: 'sticker', mood: 'side_eye' });
+  assert.equal(result.text, '');
+  await generateGroupReply(async (_agent, request) => {
+    assert.ok(!request.tools.some(tool => tool.name === 'group_expression'));
+    return response;
+  }, {}, options);
+  assert.equal(parseGroupExpression({ format: 'sticker', mood: 'unknown' }), undefined);
+});
+
+test('a native sticker replies to the exact message without a text follow-up', async () => {
+  const peer = new Api.InputPeerChat({ chatId: bigInt(43) });
+  const sticker = new Api.Document({
+    id: bigInt(123), accessHash: bigInt(456), fileReference: Buffer.from('mock'), date: 1,
+    mimeType: 'image/webp', size: bigInt(100), dcId: 1, attributes: [
+      new Api.DocumentAttributeSticker({ alt: '🙄', stickerset: new Api.InputStickerSetEmpty() }),
+    ],
+  });
+  const sent = { id: 8, date: 100 };
+  const client = {
+    async invoke(request) {
+      assert.ok(request instanceof Api.messages.GetStickers);
+      assert.equal(request.emoticon, '🙄');
+      return { stickers: [sticker] };
+    },
+    async sendFile(target, { file, replyTo }) {
+      assert.equal(target, peer);
+      assert.equal(replyTo, 7);
+      assert.equal(String(file.id.id), '123');
+      return sent;
+    },
+  };
+  assert.deepEqual(await deliverGroupExpression(client, peer, 7, { format: 'sticker', mood: 'side_eye' }), {
+    message: sent, mediaType: 'sticker',
+  });
+});
+
+test('reactions use a native emoji and can fall back to an emoji-only reply', async () => {
+  const peer = new Api.InputPeerChat({ chatId: bigInt(43) });
+  const expression = { format: 'reaction', mood: 'deadpan' };
+  const validate = request => {
+    assert.ok(request instanceof Api.messages.SendReaction);
+    assert.equal(request.msgId, 7);
+    assert.equal(request.peer, peer);
+    assert.equal(request.reaction[0].emoticon, '🗿');
+  };
+  assert.deepEqual(await deliverGroupExpression({ invoke: validate }, peer, 7, expression), {});
+  const sent = { id: 8, date: 100 };
+  const client = {
+    async invoke(request) {
+      validate(request);
+      throw { errorMessage: 'REACTION_INVALID' };
+    },
+    async sendMessage(target, options) {
+      assert.equal(target, peer);
+      assert.deepEqual(options, { message: '🗿', replyTo: 7 });
+      return sent;
+    },
+  };
+  assert.deepEqual(await deliverGroupExpression(client, peer, 7, expression), { message: sent, text: '🗿' });
 });
 
 test('a later answer to another message does not suppress a new image', () => {

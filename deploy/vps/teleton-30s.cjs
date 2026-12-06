@@ -7,10 +7,12 @@ const { createQuestionForwarder } = require('./telegram-questions.cjs');
 const { createTelegramOutbox } = require('./telegram-outbox.cjs');
 const { installTelegramDev } = require('./telegram-dev.cjs');
 const { createGroupOnboarding } = require('./teleton-group-onboarding.cjs');
+const { groupExpressionTool, parseGroupExpression, deliverGroupExpression } = require('./telegram-group-expressions.cjs');
 const bigInt = load('big-integer');
 
 const legacyChatId = String(groupId);
 const checkIntervalMs = 60_000;
+const groupExpressionCooldown = 5 * 60_000;
 const cursorPath = path.join(teletonHome, 'workspace', 'memory', 'group-conversation-state.json');
 const soulPath = path.join(teletonHome, 'workspace', 'SOUL.md');
 const questionRecoveryPath = path.join(teletonHome, 'question-recovery.json');
@@ -128,13 +130,19 @@ async function authorizeQuestionSend(client, call, context) {
 }
 
 async function generateGroupReply(chatWithContext, agent, {
-  style, profiles, conversation, signal, chatImages, chess, lookups = [], chatId = legacyChatId,
+  style, profiles, conversation, signal, chatImages, chess, expressions = false, lookups = [], chatId = legacyChatId,
 }) {
+  const expressionInstructions = expressions
+    ? 'Иногда отвечай на последнюю шутку только стикером или эмодзи-реакцией через group_expression, если этого достаточно. ' +
+      'Выбирай стикер для наглядной иронии и эмодзи-реакцию для лёгкого сарказма или смешной реплики. ' +
+      'Содержательные вопросы, просьбы о помощи и ходы в игре требуют обычного ответа.'
+    : '';
   const request = {
-    systemPrompt: [style, groupReplyInstructions, profiles, associativeHumor, competitivePlay].filter(Boolean).join('\n\n'),
+    systemPrompt: [style, groupReplyInstructions, profiles, associativeHumor, competitivePlay, expressionInstructions].filter(Boolean).join('\n\n'),
     context: { messages: [{ role: 'user', content: JSON.stringify(conversation), timestamp: Date.now() }] },
     tools: [
       ...(chess ? [chess.tool] : []),
+      ...(expressions ? [groupExpressionTool] : []),
       ...lookups.map(({ name, description, parameters }) => ({ name, description, parameters })),
     ],
     persistTranscript: false,
@@ -154,7 +162,14 @@ async function generateGroupReply(chatWithContext, agent, {
     } };
   }
   const call = calls.find(block => lookups.some(tool => tool.name === block.name));
-  if (!call) return response;
+  if (!call) {
+    const expressionCall = expressions && !chessCall && calls.find(block => block.name === groupExpressionTool.name);
+    const expression = expressionCall && parseGroupExpression(expressionCall.arguments);
+    if (!expression) return response;
+    return { ...response, expression, text: '', message: {
+      ...response.message, stopReason: 'stop', content: [],
+    } };
+  }
 
   const tool = lookups.find(tool => tool.name === call.name);
   const result = await tool.execute(call.arguments, { chatId, isGroup: true, signal });
@@ -327,6 +342,7 @@ async function main() {
       this.groupCheckController = new AbortController();
       const shutdown = this.groupCheckController.signal;
       const lastDelivered = new Map();
+      const lastExpressionAt = new Map();
       const lastErrors = new Map();
 
       const legacyGroup = () => {
@@ -398,6 +414,8 @@ async function main() {
           conversation,
           chatImages,
           chess,
+          expressions: this.bridge.getMode() === 'user' && !!conversation.at(-1)?.text &&
+            Date.now() - (lastExpressionAt.get(chatId) ?? 0) >= groupExpressionCooldown,
           signal: AbortSignal.any([shutdown, AbortSignal.timeout(40_000)]),
           lookups: publicLookupTools.filter(tool =>
             this.toolRegistry.passesFilters(tool.name, true, chatId, false, senderId)),
@@ -405,7 +423,7 @@ async function main() {
         shutdown.throwIfAborted();
         if (!cursor.active()) return;
         const text = response.text.trim();
-        if (response.message.stopReason !== 'stop' || !text) {
+        if (response.message.stopReason !== 'stop' || (!text && !response.expression)) {
           throw Object.assign(new Error('No complete group reply'), { code: 'GROUP_REPLY_INCOMPLETE' });
         }
         if (activeMessages.has(`${chatId}:${newest.id}`)) return;
@@ -414,10 +432,27 @@ async function main() {
           return;
         }
 
-        const reply = text.slice(0, 500);
-        const sent = await this.bridge.sendMessage({ chatId, text: reply, replyToId: newest.id, _rawPeer: cursor.peer });
+        let reply = text.slice(0, 500);
+        let sent;
+        let mediaType;
+        if (response.expression) {
+          lastExpressionAt.set(chatId, Date.now());
+          try {
+            const client = this.bridge.getClient().getClient();
+            const peer = cursor.peer ?? this.bridge.getPeer(chatId) ?? chatId;
+            const delivered = await deliverGroupExpression(client, peer, newest.id, response.expression);
+            sent = delivered.message;
+            reply = delivered.text ?? '';
+            mediaType = delivered.mediaType;
+          } catch (error) {
+            cursor.save(newest.id, cursor.lastAutonomousReplyAtUnix);
+            throw error;
+          }
+        } else {
+          sent = await this.bridge.sendMessage({ chatId, text: reply, replyToId: newest.id, _rawPeer: cursor.peer });
+        }
         lastDelivered.set(chatId, { epoch: cursor.epoch, id: newest.id });
-        await this.messageHandler.storeTelegramMessage({
+        if (sent) await this.messageHandler.storeTelegramMessage({
           id: sent.id,
           chatId,
           senderId: this.messageHandler.ownUserId,
@@ -426,9 +461,10 @@ async function main() {
           isChannel: false,
           timestamp: new Date(sent.date * 1_000),
           replyToId: newest.id,
-          hasMedia: false,
+          hasMedia: !!mediaType,
+          mediaType,
         }, true);
-        cursor.save(newest.id, sent.date);
+        cursor.save(newest.id, sent?.date ?? Math.floor(Date.now() / 1_000));
       };
 
       const checkGroups = async () => {

@@ -24,6 +24,9 @@ directory at `/opt/teleton` and its pinned Teleton npm dependency.
      directory. Generate them only for a group authorized for this use.
      Set `TELETON_MANAGED_GROUP_TITLE` to validate the title before fetching
      history for profile updates.
+     The minute-by-minute check can use a Telegram sticker or emoji reaction
+     for a playful reply. It limits these responses to one every five minutes
+     per group. Install `telegram-group-expressions.cjs` with the runner.
    - `TELETON_QUESTION_REQUESTER_ID` optionally allows a second Telegram
      account to use `/ask @username question` in a private chat with Teleton.
      The configured owner can use it when the owner is also a Teleton admin.
