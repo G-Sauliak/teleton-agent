@@ -91,7 +91,8 @@ export async function executeAgentLoop(
       activeTools,
       streamAccumulatedText,
       providerSignal,
-      Math.max(1, maxDurationMs - (Date.now() - processStartTime))
+      Math.max(1, maxDurationMs - (Date.now() - processStartTime)),
+      opts.chatImages
     );
     const response = iterationResult.response;
     lastResponse = response;

@@ -122,8 +122,9 @@ test('group reply generation can vary the style of associations', async () => {
     assert.match(request.systemPrompt, /В игре в ассоциации/);
     assert.match(request.systemPrompt, /затем одним предложением объясни/);
     assert.match(request.systemPrompt, /Чередуй такие ответы с простыми/);
+    assert.equal(request.chatImages[0].messageId, 17);
     return expected;
-  }, {}, { conversation: [{ text: 'пингвин' }] });
+  }, {}, { conversation: [{ text: 'пингвин' }], chatImages: [{ messageId: 17 }] });
   assert.equal(result, expected);
 });
 

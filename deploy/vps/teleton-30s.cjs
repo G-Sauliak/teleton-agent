@@ -32,6 +32,8 @@ const groupReplyInstructions = `
 или пошути в тему. При серьёзном разговоре отвечай спокойно. Одного-двух предложений хватает.
 Если это отдельная реакция, приветствие, вложение без контекста или тема уже закончилась
 и добавить нечего, верни ровно NO_ACTION.
+Если разговор касается картинки, учитывай изображение, приложенное к запросу, и ID его сообщения.
+По одной отметке о вложении нельзя судить о содержимом картинки.
 Если для реплики нужен актуальный факт, можешь сделать один быстрый запрос. Для актуальной
 погоды используй public_weather с названием города, для поиска факта — public_web_search,
 для чтения указанной публичной страницы — public_web_read. Передавай только общедоступные
@@ -114,7 +116,7 @@ async function authorizeQuestionSend(client, call, context) {
   };
 }
 
-async function generateGroupReply(chatWithContext, agent, { style, profiles, conversation, signal, lookups = [], chatId = legacyChatId }) {
+async function generateGroupReply(chatWithContext, agent, { style, profiles, conversation, signal, chatImages, lookups = [], chatId = legacyChatId }) {
   const request = {
     systemPrompt: [style, groupReplyInstructions, profiles, associativeHumor].filter(Boolean).join('\n\n'),
     context: { messages: [{ role: 'user', content: JSON.stringify(conversation), timestamp: Date.now() }] },
@@ -122,6 +124,7 @@ async function generateGroupReply(chatWithContext, agent, { style, profiles, con
     persistTranscript: false,
     maxTokens: 700,
     signal,
+    chatImages,
   };
   const response = await chatWithContext(agent, request);
   if (response.message.stopReason !== 'toolUse') return response;
@@ -148,7 +151,8 @@ async function generateGroupReply(chatWithContext, agent, { style, profiles, con
 }
 
 async function main() {
-  const { TeletonApp, chatWithContext, chatIsolationEnabled } = await loadTeleton();
+  const { TeletonApp, chatWithContext, chatIsolationEnabled, loadChatImages, selectChatImageIds } = await loadTeleton();
+  const imageInput = typeof loadChatImages === 'function' && typeof selectChatImageIds === 'function';
   if (process.env.TELETON_ISOLATE_CHAT_CONTEXT === 'true' && !chatIsolationEnabled?.()) {
     throw Object.assign(new Error('Chat isolation requires a build of this fork'), { code: 'CHAT_ISOLATION_BUILD_REQUIRED' });
   }
@@ -167,6 +171,7 @@ async function main() {
     async startAgent() {
       await super.startAgent();
       if (chatIsolationEnabled?.()) console.log('Teleton chat isolation enabled.');
+      if (imageInput) console.log('Teleton chat image inputs enabled.');
       const db = this.messageHandler.db;
       includePublicLookups(this.toolRegistry, id => String(id) === legacyChatId || this.groupOnboarding?.has(id));
       if (this.bridge.getMode() === 'user') {
@@ -326,11 +331,21 @@ async function main() {
         const profileOptions = { senderId: newest.senderId, includeRoster: true };
         const profiles = chatId === legacyChatId ? groupProfileContext(profileOptions)
           : renderGroupProfileContext(this.groupOnboarding.profiles(chatId), profileOptions);
+        const chatImages = imageInput ? await loadChatImages(
+          this.bridge, chatId, selectChatImageIds(conversation),
+          AbortSignal.any([shutdown, AbortSignal.timeout(8_000)]),
+        ).catch(() => {
+          if (!shutdown.aborted) console.warn('Teleton group image could not be loaded.');
+          return [];
+        }) : undefined;
+        shutdown.throwIfAborted();
+        if (!cursor.active()) return;
         const response = await generateGroupReply(chatWithContext, this.config.agent, {
           chatId,
           style,
           profiles,
           conversation,
+          chatImages,
           signal: AbortSignal.any([shutdown, AbortSignal.timeout(40_000)]),
           lookups: publicLookupTools.filter(tool =>
             this.toolRegistry.passesFilters(tool.name, true, chatId, false, Number(newest.senderId))),

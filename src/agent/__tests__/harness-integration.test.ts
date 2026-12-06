@@ -114,6 +114,30 @@ afterEach(async () => {
 });
 
 describe("Minimal harness regressions", () => {
+  it("includes images in the provider request while keeping bytes out of the transcript", async () => {
+    mocks.complete.mockResolvedValue(answer("The image is visible."));
+    const runtime = new AgentRuntime(config(), "test soul");
+    const data = Buffer.from("opaque image fixture").toString("base64");
+    await runtime.processMessage({
+      chatId: "photo-fixture",
+      messageId: 42,
+      userMessage: "Что на фото?",
+      hasMedia: true,
+      mediaType: "photo",
+      chatImages: [{ messageId: 42, image: { type: "image", data, mimeType: "image/png" } }],
+    });
+    const providerRequest = JSON.stringify(mocks.complete.mock.calls[0]?.[1]);
+    expect(providerRequest).toContain(data);
+    expect(providerRequest).toContain("Image from Telegram message #42");
+    await flushAllTranscripts();
+    const transcript = readFileSync(
+      getTranscriptPath(getOrCreateSession("photo-fixture").sessionId),
+      "utf8"
+    );
+    expect(transcript).toContain("Что на фото?");
+    expect(transcript).not.toContain(data);
+  });
+
   it("only sends the current chat's messages and clean transcript to the provider", async () => {
     vi.stubEnv("TELETON_ISOLATE_CHAT_CONTEXT", "true");
     const configFiles = ["MEMORY.md", "USER.md", "IDENTITY.md"];

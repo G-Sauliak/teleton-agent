@@ -2,6 +2,7 @@ import type { Context, Tool as PiAiTool, UserMessage } from "@earendil-works/pi-
 import type { SupportedProvider } from "../config/providers.js";
 import type { SessionEntry } from "../session/store.js";
 import type { ITelegramBridge } from "../telegram/bridge-interface.js";
+import type { TelegramChatImage } from "../telegram/chat-images.js";
 import type { ChatResponse } from "./client.js";
 import type { UsageAccumulator } from "./runtime-utils.js";
 import type { CompletedToolCall } from "./telegram-send-state.js";
@@ -19,6 +20,7 @@ export interface ProcessMessageOptions {
   senderRank?: string;
   hasMedia?: boolean;
   mediaType?: string;
+  chatImages?: readonly TelegramChatImage[];
   messageId?: number;
   replyContext?: { senderName?: string; text: string; isAgent?: boolean };
   isHeartbeat?: boolean;

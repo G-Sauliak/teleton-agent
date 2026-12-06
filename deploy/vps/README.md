@@ -57,6 +57,12 @@ workspace memory, account-wide searches and the built-in shared scheduler
 are unavailable. The VPS group check and private, explicitly requested
 question delivery use their own chat-scoped records.
 
+The built fork attaches Telegram photos and image documents to ordinary turns
+and to the group conversation check. It uses up to two images from the
+current chat, including the image being replied to or a recent image under
+discussion. Image bytes are sent to the configured vision-capable model for
+that turn and are kept out of the conversation transcript.
+
 ## Group onboarding
 
 Set `TELETON_GROUP_ONBOARDING=true` in the VPS service environment. In Telegram

@@ -14,6 +14,9 @@ import { validateReadPath, WorkspaceSecurityError } from "../../../../workspace/
 import { getErrorMessage } from "../../../../utils/errors.js";
 import { createLogger } from "../../../../utils/logger.js";
 import { getClient } from "../../../../sdk/telegram-utils.js";
+import { utils } from "telegram";
+import { chatIsolationEnabled } from "../../../chat-isolation.js";
+import { CHAT_IMAGE_MIME_TYPES, MAX_CHAT_IMAGE_BYTES } from "../../../../telegram/chat-images.js";
 
 const log = createLogger("Tools");
 
@@ -63,7 +66,6 @@ export const visionAnalyzeTool: Tool = {
 };
 
 // Supported image MIME types for vision analysis
-const SUPPORTED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"];
 
 // Extension to MIME type mapping
 const EXT_TO_MIME: Record<string, string> = {
@@ -73,9 +75,6 @@ const EXT_TO_MIME: Record<string, string> = {
   ".gif": "image/gif",
   ".webp": "image/webp",
 };
-
-// Max image size (5MB)
-const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 
 function getVisionProviderFailure(
   provider: string,
@@ -236,7 +235,7 @@ export const visionAnalyzeExecutor: ToolExecutor<VisionAnalyzeParams> = async (
       const ext = extname(validatedPath.absolutePath).toLowerCase();
       mimeType = EXT_TO_MIME[ext] || "application/octet-stream";
 
-      if (!SUPPORTED_IMAGE_TYPES.includes(mimeType)) {
+      if (!CHAT_IMAGE_MIME_TYPES.includes(mimeType)) {
         return {
           success: false,
           error: `Unsupported file type: ${ext}. Vision supports: .jpg, .jpeg, .png, .gif, .webp`,
@@ -267,6 +266,12 @@ export const visionAnalyzeExecutor: ToolExecutor<VisionAnalyzeParams> = async (
       }
 
       const message = messages[0];
+      if (
+        chatIsolationEnabled() &&
+        (!message?.peerId || utils.getPeerId(message.peerId) !== context.chatId)
+      ) {
+        return { success: false, error: "The image is unavailable in the current chat." };
+      }
 
       // Check if message has media
       if (!message.media) {
@@ -285,10 +290,10 @@ export const visionAnalyzeExecutor: ToolExecutor<VisionAnalyzeParams> = async (
         const doc = message.document;
         mimeType = ("mimeType" in doc ? doc.mimeType : undefined) || "application/octet-stream";
 
-        if (!SUPPORTED_IMAGE_TYPES.includes(mimeType)) {
+        if (!CHAT_IMAGE_MIME_TYPES.includes(mimeType)) {
           return {
             success: false,
-            error: `Unsupported media type: ${mimeType}. Vision only supports: ${SUPPORTED_IMAGE_TYPES.join(", ")}`,
+            error: `Unsupported media type: ${mimeType}. Vision only supports: ${CHAT_IMAGE_MIME_TYPES.join(", ")}`,
           };
         }
       } else {
@@ -313,7 +318,7 @@ export const visionAnalyzeExecutor: ToolExecutor<VisionAnalyzeParams> = async (
     }
 
     // Check size
-    if (data.length > MAX_IMAGE_SIZE) {
+    if (data.length > MAX_CHAT_IMAGE_BYTES) {
       return {
         success: false,
         error: `Image too large: ${(data.length / 1024 / 1024).toFixed(2)}MB exceeds 5MB limit`,

@@ -994,7 +994,12 @@ export class GramJSUserBridge implements ITelegramBridge {
       mediaType = richMessageMediaType;
     }
 
-    const replyToMsgId = msg.replyToMsgId;
+    const externalReply =
+      msg.replyTo instanceof Api.MessageReplyHeader &&
+      msg.replyTo.replyToPeerId &&
+      msg.peerId &&
+      utils.getPeerId(msg.replyTo.replyToPeerId) !== utils.getPeerId(msg.peerId);
+    const replyToMsgId = externalReply ? undefined : msg.replyToMsgId;
 
     if (!text && msg.dice) {
       text = `[Dice: ${msg.dice.emoticon} = ${msg.dice.value}]`;

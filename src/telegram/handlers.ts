@@ -20,6 +20,7 @@ import { TYPING_REFRESH_MS } from "../constants/timeouts.js";
 import { createLogger } from "../utils/logger.js";
 import { getErrorMessage } from "../utils/errors.js";
 import { randomUUID } from "crypto";
+import { isImageQuestion, loadChatImages, selectChatImageIds } from "./chat-images.js";
 
 const log = createLogger("Telegram");
 import type { PluginMessageEvent } from "@teleton-agent/sdk";
@@ -535,6 +536,32 @@ export class MessageHandler {
           const effectiveText = transcriptionText
             ? `🎤 (voice): ${transcriptionText}${message.text ? `\n${message.text}` : ""}`
             : message.text;
+          let chatImages;
+          if (
+            message.mediaType === "photo" ||
+            message.mediaType === "document" ||
+            message.replyToId ||
+            isImageQuestion(effectiveText)
+          ) {
+            const recent = this.messageStore
+              .getRecentMessages(message.chatId, 20)
+              .filter((entry) => Number(entry.id) < message.id)
+              .map((entry) => ({ id: Number(entry.id), media: entry.mediaType }));
+            const targets = selectChatImageIds([
+              ...recent,
+              {
+                id: message.id,
+                text: effectiveText,
+                media: message.mediaType,
+                replyTo: message.replyToId,
+                fresh: true,
+              },
+            ]);
+            chatImages = await loadChatImages(this.bridge, message.chatId, targets).catch(() => {
+              log.warn("Could not load a Telegram image for the current turn");
+              return [];
+            });
+          }
           const streamMode = this.fullConfig?.telegram?.stream_mode ?? "all";
           const streamToChat =
             this.bridge.streamResponse && streamMode !== "off"
@@ -559,6 +586,7 @@ export class MessageHandler {
               senderRank: message.senderRank,
               hasMedia: message.hasMedia,
               mediaType: message.mediaType,
+              chatImages,
               messageId: message.id,
               replyContext,
               streamToChat,

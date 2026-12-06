@@ -20,6 +20,7 @@ import { resetSession } from "../../session/store.js";
 import type { getOrCreateSession } from "../../session/store.js";
 import { appendToTranscript, archiveTranscript } from "../../session/transcript.js";
 import type { ITelegramBridge } from "../../telegram/bridge-interface.js";
+import type { TelegramChatImage } from "../../telegram/chat-images.js";
 import { isBotBridge } from "../../telegram/bridge-guards.js";
 import { createLogger } from "../../utils/logger.js";
 import { chatWithContext, streamWithContext, type ChatResponse } from "../client.js";
@@ -50,7 +51,8 @@ export async function runModelIteration(
   tools: PiAiTool[] | undefined,
   streamAccumulatedText: string,
   signal?: AbortSignal,
-  timeoutMs?: number
+  timeoutMs?: number,
+  chatImages?: readonly TelegramChatImage[]
 ): Promise<{ response: ChatResponse; streamed: boolean; streamAccumulatedText: string }> {
   const streamMode = streamTarget?.mode;
   const shouldStream =
@@ -64,6 +66,7 @@ export async function runModelIteration(
       tools,
       signal,
       timeoutMs,
+      chatImages,
     });
     return { response, streamed: false, streamAccumulatedText };
   }
@@ -78,6 +81,7 @@ export async function runModelIteration(
       tools,
       signal,
       timeoutMs,
+      chatImages,
     });
     return { response, streamed: true, streamAccumulatedText };
   }
@@ -94,6 +98,7 @@ export async function runModelIteration(
     tools,
     signal,
     timeoutMs,
+    chatImages,
   });
   const prefix = streamMode === "all" ? streamAccumulatedText : "";
   async function* prefixedStream(): AsyncIterable<string> {

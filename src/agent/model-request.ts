@@ -27,6 +27,7 @@ import {
 import { createOpenRouterUsageTracker } from "../providers/openrouter-usage.js";
 import { TELEGRAM_SEND_TOOLS } from "../constants/tools.js";
 import { sanitizeToolsForGemini } from "./schema-sanitizer.js";
+import { withChatImages, type TelegramChatImage } from "../telegram/chat-images.js";
 
 export interface ModelRequestOptions {
   systemPrompt?: string;
@@ -37,6 +38,8 @@ export interface ModelRequestOptions {
   tools?: Tool[];
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** Current-turn attachments sent to the provider without persisting image bytes in the transcript. */
+  chatImages?: readonly TelegramChatImage[];
 }
 
 export interface PreparedModelRequest {
@@ -203,6 +206,16 @@ export function prepareModelRequest(
     systemPrompt: request.systemPrompt || request.context.systemPrompt || "",
     tools,
   };
+  if (request.chatImages?.length) {
+    const images = request.chatImages;
+    let index = context.messages.length - 1;
+    while (index >= 0 && context.messages[index].role !== "user") index--;
+    context.messages = context.messages.map((message, position) =>
+      position === index && message.role === "user"
+        ? withChatImages(message, images, model.input.includes("image"))
+        : message
+    );
+  }
   const temperature = request.temperature ?? config.temperature;
   const apiKey = getEffectiveApiKey(provider, config.api_key);
   const maxTokens = getOutputTokenBudget(
