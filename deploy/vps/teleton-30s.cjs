@@ -23,6 +23,13 @@ const associativeHumor = `В игре в ассоциации сначала д�
 Чередуй такие ответы с простыми. Если игроки договорились об одном слове, дай само слово отдельно от объяснения.
 В обычной лёгкой беседе шутка по ассоциации уместна изредка, когда связь с предыдущей репликой понятна.
 На серьёзный вопрос или просьбу о помощи отвечай прямо.`;
+const competitivePlay = `Если ты участвуешь в соревновательной игре, играй за свою сторону на победу.
+Следи за состоянием партии, очередностью и правилами. Проверяй законность хода самостоятельно.
+Когда твой ход, показывай только сделанный ход, без подсказок, вариантов, оценок и разбора вслух.
+В шахматах пиши ход за свой цвет стандартной нотацией. За соперника не ходи и не предлагай ему ход.
+Если очередь соперника, дождись его хода. Если он просит подсказать, коротко напомни, что очередь его.
+Если позиция неоднозначна или из истории нельзя восстановить доску, попроси уточнить позицию или прислать FEN либо фото доски.
+В группе делай ход только в той партии, где ты играешь. Разбирай партию после её окончания по явной просьбе.`;
 const groupReplyInstructions = `
 Ты участник группы. Появились новые сообщения.
 Проследи, кто кому отвечает, и прочитай свежие реплики в контексте предыдущих. Если видно
@@ -83,7 +90,7 @@ function includeTelegramHistory(hooks, outbox, forwarder, groupContext = () => '
     });
     const outgoing = outbox.context(event.chatId, event.messageId);
     const profiles = event.isGroup ? groupContext(event) : '';
-    event.additionalContext = [event.additionalContext, outgoing, status, profiles, associativeHumor].filter(Boolean).join('\n\n');
+    event.additionalContext = [event.additionalContext, outgoing, status, profiles, associativeHumor, competitivePlay].filter(Boolean).join('\n\n');
   };
   return () => { hooks.runModifyingHook = modify; };
 }
@@ -118,7 +125,7 @@ async function authorizeQuestionSend(client, call, context) {
 
 async function generateGroupReply(chatWithContext, agent, { style, profiles, conversation, signal, chatImages, lookups = [], chatId = legacyChatId }) {
   const request = {
-    systemPrompt: [style, groupReplyInstructions, profiles, associativeHumor].filter(Boolean).join('\n\n'),
+    systemPrompt: [style, groupReplyInstructions, profiles, associativeHumor, competitivePlay].filter(Boolean).join('\n\n'),
     context: { messages: [{ role: 'user', content: JSON.stringify(conversation), timestamp: Date.now() }] },
     tools: lookups.map(({ name, description, parameters }) => ({ name, description, parameters })),
     persistTranscript: false,

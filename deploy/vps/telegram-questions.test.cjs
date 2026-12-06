@@ -98,6 +98,8 @@ test('a confirmation preserves the request until the non-allowlisted recipient r
       await hooks.runModifyingHook('message:receive', unrelated);
       assert.match(unrelated.additionalContext, /^Существующий контекст/);
       assert.match(unrelated.additionalContext, /В игре в ассоциации/);
+      assert.match(unrelated.additionalContext, /играй за свою сторону на победу/);
+      assert.match(unrelated.additionalContext, /только сделанный ход, без подсказок/);
       assert.doesNotMatch(unrelated.additionalContext, /В 19:00|reportId/);
     } finally {
       restoreHook();
@@ -122,6 +124,7 @@ test('group reply generation can vary the style of associations', async () => {
     assert.match(request.systemPrompt, /В игре в ассоциации/);
     assert.match(request.systemPrompt, /затем одним предложением объясни/);
     assert.match(request.systemPrompt, /Чередуй такие ответы с простыми/);
+    assert.match(request.systemPrompt, /В шахматах пиши ход за свой цвет/);
     assert.equal(request.chatImages[0].messageId, 17);
     return expected;
   }, {}, { conversation: [{ text: 'пингвин' }], chatImages: [{ messageId: 17 }] });
