@@ -527,6 +527,10 @@ export class MessageHandler {
             db: this.db,
             senderId: message.senderId,
             config: this.fullConfig,
+            groupReminderPeer:
+              message.isGroup && (message.mentionsMe || replyContext?.isAgent)
+                ? message._rawPeer
+                : undefined,
           };
 
           // 7. Get response from agent (with tools)

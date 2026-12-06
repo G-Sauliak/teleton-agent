@@ -1,6 +1,7 @@
 import type { TSchema } from "@sinclair/typebox";
 import type { ITelegramBridge } from "../../telegram/bridge-interface.js";
 import type Database from "better-sqlite3";
+import type { Api } from "telegram";
 import type { Config } from "../../config/schema.js";
 
 /**
@@ -25,6 +26,8 @@ export interface ToolContext {
   sessionId?: string;
   /** Recipient verified by the private question handler for one outgoing tool call. */
   authorizedQuestionRecipient?: string;
+  /** Group peer from a live message addressed to the agent. */
+  groupReminderPeer?: Api.TypePeer;
   /** Full config for accessing API key, model, etc. (optional) */
   config?: Config;
 }

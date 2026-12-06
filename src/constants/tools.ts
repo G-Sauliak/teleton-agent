@@ -8,4 +8,5 @@ export const TELEGRAM_SEND_TOOLS = new Set([
   "telegram_quote_reply",
   "telegram_send_buttons",
   "telegram_reminder",
+  "telegram_group_reminder",
 ]);

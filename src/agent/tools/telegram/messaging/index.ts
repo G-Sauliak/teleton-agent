@@ -6,7 +6,12 @@ import {
   telegramScheduleMessageTool,
   telegramScheduleMessageExecutor,
 } from "./schedule-message.js";
-import { telegramReminderExecutor, telegramReminderTool } from "./reminder.js";
+import {
+  telegramGroupReminderExecutor,
+  telegramGroupReminderTool,
+  telegramReminderExecutor,
+  telegramReminderTool,
+} from "./reminder.js";
 import { telegramSearchMessagesTool, telegramSearchMessagesExecutor } from "./search-messages.js";
 import { telegramSearchGlobalTool, telegramSearchGlobalExecutor } from "./search-global.js";
 import { telegramSearchPostsTool, telegramSearchPostsExecutor } from "./search-posts.js";
@@ -68,6 +73,14 @@ export const tools: ToolEntry[] = [
     tool: telegramReminderTool,
     executor: telegramReminderExecutor,
     scope: "dm-only",
+    mode: "user",
+    tags: ["core", "automation"],
+  },
+  {
+    tool: telegramGroupReminderTool,
+    executor: telegramGroupReminderExecutor,
+    scope: "group-only",
+    minimumAccess: "all",
     mode: "user",
     tags: ["core", "automation"],
   },

@@ -72,7 +72,8 @@ status when a position needs clarification or the game is over.
 The owner can create, list and cancel one-time reminders in the agent's
 private Telegram chat. Calendar times default to the service's time zone.
 Telegram stores and delivers each reminder through that chat's scheduled
-message queue.
+message queue. In an enabled group, members can address the agent directly to
+schedule a one-time reminder for that group.
 
 ## Group onboarding
 

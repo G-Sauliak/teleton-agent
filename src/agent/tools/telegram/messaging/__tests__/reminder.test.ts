@@ -5,7 +5,7 @@ import { toLong } from "../../../../../utils/gramjs-bigint.js";
 import { registerAllTools } from "../../../register-all.js";
 import { ToolRegistry } from "../../../registry.js";
 import type { ToolContext } from "../../../types.js";
-import { telegramReminderTool } from "../reminder.js";
+import { telegramGroupReminderTool, telegramReminderTool } from "../reminder.js";
 
 const clock = new Date("2026-12-06T09:00:00Z");
 const peerId = new Api.PeerUser({ userId: toLong(42) });
@@ -43,7 +43,7 @@ function execute(args: ToolCall["arguments"], toolContext = context()) {
   );
 }
 
-describe("private Telegram reminders", () => {
+describe("Telegram reminders", () => {
   beforeEach(() => {
     vi.stubEnv("TELETON_ISOLATE_CHAT_CONTEXT", "true");
     vi.spyOn(Date, "now").mockReturnValue(clock.getTime());
@@ -92,6 +92,38 @@ describe("private Telegram reminders", () => {
         message: "🔔 Напоминание: чай",
       })
     );
+  });
+
+  it("lets a group member queue a reminder only in the group that addressed the agent", async () => {
+    const groupPeer = new Api.PeerChat({ chatId: toLong(43) });
+    const inputPeer = new Api.InputPeerChat({ chatId: toLong(43) });
+    const tools = registry();
+    const call: ToolCall = {
+      type: "toolCall",
+      id: "group-reminder",
+      name: telegramGroupReminderTool.name,
+      arguments: { text: "чай", delaySeconds: 600 },
+    };
+    expect(tools.getCoreTools(true, "-43", false, 77).map((tool) => tool.name)).toContain(
+      call.name
+    );
+    const groupContext = context({ isGroup: true, chatId: "-43", senderId: 77 });
+    expect(await tools.execute(call, groupContext)).toMatchObject({ success: false });
+    expect(
+      await tools.execute(call, { ...groupContext, chatId: "-44", groupReminderPeer: groupPeer })
+    ).toMatchObject({ success: false });
+    expect(invoke).not.toHaveBeenCalled();
+    getInputEntity.mockResolvedValue(inputPeer);
+    invoke.mockResolvedValue({
+      updates: [
+        new Api.UpdateNewScheduledMessage({ message: scheduledMessage(55, "🔔 Напоминание: чай") }),
+      ],
+    });
+    expect(
+      await tools.execute(call, { ...groupContext, groupReminderPeer: groupPeer })
+    ).toMatchObject({ success: true });
+    expect(getInputEntity).toHaveBeenCalledWith(groupPeer);
+    expect(invoke).toHaveBeenCalledWith(expect.objectContaining({ peer: inputPeer }));
   });
 
   it("checks calendar time with an explicit offset and requires a queue confirmation", async () => {

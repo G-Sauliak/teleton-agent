@@ -32,6 +32,10 @@ import { resolveModelTarget } from "./model-target.js";
 import { isTrivialMessage } from "./runtime-utils.js";
 import { computeRagEmbedding, selectTools } from "./tool-selector.js";
 import { chatIsolationEnabled } from "./chat-isolation.js";
+import {
+  telegramGroupReminderTool,
+  telegramReminderTool,
+} from "./tools/telegram/messaging/reminder.js";
 import type { ToolRegistry } from "./tools/registry.js";
 import type { ProcessMessageOptions, TurnContextResult } from "./turn-types.js";
 
@@ -325,10 +329,14 @@ export async function prepareTurn(
     );
   }
   if (relevantContext) contextParts.push(relevantContext);
+  const reminderTool = effectiveIsGroup
+    ? telegramGroupReminderTool.name
+    : telegramReminderTool.name;
   if (
     !opts.isGuest &&
+    (!effectiveIsGroup || toolContext?.groupReminderPeer) &&
     deps.toolRegistry?.passesFilters(
-      "telegram_reminder",
+      reminderTool,
       effectiveIsGroup,
       chatId,
       isAdmin,
@@ -343,8 +351,10 @@ export async function prepareTurn(
     }).format();
     contextParts.push(
       `Reminder time reference: ${localNow} (${timeZone}). Use this local zone for calendar times unless the user specifies another. ` +
-        "Use telegram_reminder for one-time reminders requested by this user. Confirm the local date and time after Telegram queues the reminder. " +
-        "A direct request to remind the user in this chat is authorization to queue that reminder. " +
+        `Use ${reminderTool} when the current speaker explicitly asks you for a one-time reminder in this chat. ` +
+        "Ask what to remind about and when if either detail is missing. Confirm the local date and time after Telegram queues it. " +
+        "A direct request is authorization to queue the reminder in this chat. " +
+        (effectiveIsGroup ? "Tell the speaker that the reminder will appear in this group. " : "") +
         "For recurring requests, explain that this tool supports one-time reminders only."
     );
   }
@@ -438,6 +448,9 @@ export async function prepareTurn(
 
   if (opts.isGuest && tools) {
     tools = tools.filter((t) => !TELEGRAM_SEND_TOOLS.has(t.name));
+  }
+  if (!toolContext?.groupReminderPeer && tools) {
+    tools = tools.filter((tool) => tool.name !== telegramGroupReminderTool.name);
   }
 
   return {
