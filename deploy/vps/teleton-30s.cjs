@@ -42,6 +42,8 @@ const groupReplyInstructions = `
 Если это отдельная реакция, приветствие, вложение без контекста или тема уже закончилась
 и добавить нечего, верни ровно NO_ACTION.
 Если разговор касается картинки, учитывай изображение, приложенное к запросу, и ID его сообщения.
+Если фотография пришла после просьбы посмотреть или после ответа о том, что её ещё нет,
+учитывай новое вложение и ответь на исходную просьбу по тому, что видно на фотографии.
 По одной отметке о вложении нельзя судить о содержимом картинки.
 Если для реплики нужен актуальный факт, можешь сделать один быстрый запрос. Для актуальной
 погоды используй public_weather с названием города, для поиска факта — public_web_search,
@@ -171,6 +173,16 @@ async function generateGroupReply(chatWithContext, agent, {
   });
 }
 
+function prepareGroupReplyLookup(db) {
+  const query = db.prepare(`
+    SELECT timestamp FROM tg_messages
+    WHERE chat_id = ? AND is_from_agent = 1 AND (reply_to_id = ? OR (? AND CAST(id AS INTEGER) > ?))
+    ORDER BY timestamp DESC LIMIT 1
+  `);
+  return (chatId, messageId, hasImageContext) =>
+    query.get(chatId, String(messageId), hasImageContext ? 0 : 1, messageId);
+}
+
 async function main() {
   const { TeletonApp, chatWithContext, chatIsolationEnabled, loadChatImages, selectChatImageIds, chessMoveTool, chessReply } = await loadTeleton();
   const imageInput = typeof loadChatImages === 'function' && typeof selectChatImageIds === 'function';
@@ -195,6 +207,7 @@ async function main() {
       if (imageInput) console.log('Teleton chat image inputs enabled.');
       if (chessMoveTool && this.toolRegistry.getToolSchema(chessMoveTool.name)) console.log('Teleton Stockfish chess engine enabled.');
       const db = this.messageHandler.db;
+      const activeMessages = new Set();
       includePublicLookups(this.toolRegistry, id => String(id) === legacyChatId || this.groupOnboarding?.has(id));
       if (this.bridge.getMode() === 'user') {
         if (process.env.TELETON_DEV_SOCKET) {
@@ -256,11 +269,18 @@ async function main() {
           };
         };
         handler.handleMessage = async (message) => {
-          if (await forwarder.handle(message)) {
-            await handler.storeTelegramMessage(message, false);
-          } else {
-            const request = forwarder.trackingRequest(message);
-            await questionContext.run(request, () => original.call(handler, message));
+          const messageKey = `${message.chatId}:${message.id}`;
+          const alreadyActive = activeMessages.has(messageKey);
+          if (!alreadyActive) activeMessages.add(messageKey);
+          try {
+            if (await forwarder.handle(message)) {
+              await handler.storeTelegramMessage(message, false);
+            } else {
+              const request = forwarder.trackingRequest(message);
+              await questionContext.run(request, () => original.call(handler, message));
+            }
+          } finally {
+            if (!alreadyActive) activeMessages.delete(messageKey);
           }
         };
         this.restoreMessageHandler = () => {
@@ -296,17 +316,13 @@ async function main() {
       `);
       const recentMessages = db.prepare(`
         SELECT CAST(m.id AS INTEGER) AS id, m.text, m.sender_id AS senderId, m.has_media AS hasMedia,
-               m.media_type AS mediaType, m.is_from_agent AS isAgent, u.username, u.first_name AS firstName,
+               m.media_type AS mediaType, m.is_from_agent AS isAgent, m.timestamp, u.username, u.first_name AS firstName,
                CAST(m.reply_to_id AS INTEGER) AS replyTo
         FROM tg_messages m LEFT JOIN tg_users u ON u.id = m.sender_id
         WHERE m.chat_id = ? AND CAST(m.id AS INTEGER) BETWEEN 1 AND ? AND m.timestamp >= ?
         ORDER BY CAST(m.id AS INTEGER) DESC LIMIT 20
       `);
-      const existingReply = db.prepare(`
-        SELECT timestamp FROM tg_messages
-        WHERE chat_id = ? AND is_from_agent = 1 AND (reply_to_id = ? OR CAST(id AS INTEGER) > ?)
-        ORDER BY timestamp DESC LIMIT 1
-      `);
+      const existingReply = prepareGroupReplyLookup(db);
       if (groupId === null && !this.groupOnboarding) return;
       this.groupCheckController = new AbortController();
       const shutdown = this.groupCheckController.signal;
@@ -333,11 +349,7 @@ async function main() {
         const lastSeenId = Math.max(cursor.lastSeenId, last?.epoch === cursor.epoch ? last.id : 0);
         const newest = latestIncoming.get(chatId, cursor.enabledAtUnix, lastSeenId);
         if (!newest) return;
-        const replied = existingReply.get(chatId, String(newest.id), newest.id);
-        if (replied) {
-          cursor.save(newest.id, replied.timestamp);
-          return;
-        }
+        if (activeMessages.has(`${chatId}:${newest.id}`)) return;
 
         const conversation = recentMessages.all(chatId, newest.id, chatId === legacyChatId ? 0 : cursor.enabledAtUnix).reverse().map(message => ({
           id: message.id,
@@ -345,21 +357,30 @@ async function main() {
           speaker: message.isAgent ? 'ты' : message.username ? `@${message.username}`
             : message.firstName || (message.senderId === chatId ? 'от имени группы' : 'участник'),
           fresh: !message.isAgent && message.id > lastSeenId,
+          timestamp: message.timestamp,
           text: message.text?.trim().slice(0, 800) || undefined,
           media: message.hasMedia ? message.mediaType || 'вложение' : undefined,
         }));
+        const imageIds = imageInput ? selectChatImageIds(conversation) : [];
+        const findReply = () => existingReply(chatId, newest.id, imageIds.length > 0);
+        const replied = findReply();
+        if (replied) {
+          cursor.save(newest.id, replied.timestamp);
+          return;
+        }
         const soul = fs.readFileSync(soulPath, 'utf8');
         const style = soul.split('\n## Your Style\n')[1]?.split('\n## ')[0]?.trim();
         const profileOptions = { senderId: newest.senderId, includeRoster: true };
         const profiles = chatId === legacyChatId ? groupProfileContext(profileOptions)
           : renderGroupProfileContext(this.groupOnboarding.profiles(chatId), profileOptions);
-        const chatImages = imageInput ? await loadChatImages(
-          this.bridge, chatId, selectChatImageIds(conversation),
+        const chatImages = imageIds.length ? await loadChatImages(
+          this.bridge, chatId, imageIds,
           AbortSignal.any([shutdown, AbortSignal.timeout(8_000)]),
         ).catch(() => {
           if (!shutdown.aborted) console.warn('Teleton group image could not be loaded.');
           return [];
         }) : undefined;
+        if (chatImages) console.log(`Teleton group image inputs prepared: ${chatImages.length}/${imageIds.length}.`);
         shutdown.throwIfAborted();
         if (!cursor.active()) return;
         const senderId = Number(newest.senderId);
@@ -387,7 +408,8 @@ async function main() {
         if (response.message.stopReason !== 'stop' || !text) {
           throw Object.assign(new Error('No complete group reply'), { code: 'GROUP_REPLY_INCOMPLETE' });
         }
-        if (/^(?:NO_ACTION|__SILENT__)$/i.test(text) || existingReply.get(chatId, String(newest.id), newest.id)) {
+        if (activeMessages.has(`${chatId}:${newest.id}`)) return;
+        if (/^(?:NO_ACTION|__SILENT__)$/i.test(text) || findReply()) {
           cursor.save(newest.id, cursor.lastAutonomousReplyAtUnix);
           return;
         }
@@ -483,4 +505,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { generateGroupReply, includePublicLookups, includeTelegramHistory, includeManagedGroupAccess };
+module.exports = { generateGroupReply, includePublicLookups, includeTelegramHistory, includeManagedGroupAccess, prepareGroupReplyLookup };

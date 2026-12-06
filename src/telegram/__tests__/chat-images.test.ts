@@ -21,6 +21,31 @@ describe("Telegram images", () => {
     );
   });
 
+  it("finds the photo when a follow-up quotes the agent's previous reply", () => {
+    const photo = { id: 1, media: "photo", timestamp: 1000 };
+    const earlierReply = { id: 2, text: "Не вижу фото", timestamp: 1001 };
+    expect(
+      selectChatImageIds([
+        photo,
+        earlierReply,
+        { id: 3, text: "А?", replyTo: 2, fresh: true, timestamp: 1015 },
+      ])
+    ).toEqual([1]);
+    expect(
+      selectChatImageIds([photo, { id: 3, text: "@agent что тут?", fresh: true, timestamp: 1015 }])
+    ).toEqual([1]);
+    expect(
+      selectChatImageIds([photo, { id: 3, text: "Что тут?", fresh: true, timestamp: 2000 }])
+    ).toEqual([]);
+    expect(
+      selectChatImageIds([
+        photo,
+        { id: 2, replyTo: 1 },
+        { id: 3, replyTo: 2, fresh: true, timestamp: 2000 },
+      ])
+    ).toEqual([1]);
+  });
+
   it("downloads only attached image files from the exact current chat", async () => {
     const photo = new Api.Photo({
       id: toLong(1),

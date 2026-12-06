@@ -550,7 +550,13 @@ export class MessageHandler {
             const recent = this.messageStore
               .getRecentMessages(message.chatId, 20)
               .filter((entry) => Number(entry.id) < message.id)
-              .map((entry) => ({ id: Number(entry.id), media: entry.mediaType }));
+              .map((entry) => ({
+                id: Number(entry.id),
+                media: entry.mediaType,
+                text: entry.text,
+                replyTo: entry.replyToId ? Number(entry.replyToId) : undefined,
+                timestamp: entry.timestamp,
+              }));
             const targets = selectChatImageIds([
               ...recent,
               {
@@ -559,12 +565,18 @@ export class MessageHandler {
                 media: message.mediaType,
                 replyTo: message.replyToId,
                 fresh: true,
+                timestamp: Math.floor(message.timestamp.getTime() / 1000),
               },
             ]);
-            chatImages = await loadChatImages(this.bridge, message.chatId, targets).catch(() => {
-              log.warn("Could not load a Telegram image for the current turn");
-              return [];
-            });
+            if (targets.length) {
+              chatImages = await loadChatImages(this.bridge, message.chatId, targets).catch(
+                () => []
+              );
+              log.info(
+                { requested: targets.length, attached: chatImages.length },
+                "Telegram image inputs prepared"
+              );
+            }
           }
           const streamMode = this.fullConfig?.telegram?.stream_mode ?? "all";
           const streamToChat =
@@ -701,6 +713,7 @@ export class MessageHandler {
                 mentionsMe: false,
                 timestamp: new Date(sentMessage.date * 1000),
                 hasMedia: false,
+                replyToId: message.id,
               },
               true
             );

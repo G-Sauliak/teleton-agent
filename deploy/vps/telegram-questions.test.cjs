@@ -6,7 +6,7 @@ process.env.TELETON_PACKAGE_ROOT ??= path.resolve(__dirname, '../..');
 const { Api, load } = require('./teleton-group-history.cjs');
 const { createQuestionForwarder } = require('./telegram-questions.cjs');
 const { createTelegramOutbox } = require('./telegram-outbox.cjs');
-const { generateGroupReply, includeTelegramHistory } = require('./teleton-30s.cjs');
+const { generateGroupReply, includeTelegramHistory, prepareGroupReplyLookup } = require('./teleton-30s.cjs');
 
 const bigInt = load('big-integer');
 const SQLite = load('better-sqlite3');
@@ -150,6 +150,23 @@ test('a group chess move is published directly from the engine', async () => {
   });
   assert.equal(calls, 1);
   assert.equal(reply.text, 'Qh4#');
+});
+
+test('a later answer to another message does not suppress a new image', () => {
+  const db = new SQLite(':memory:');
+  try {
+    db.exec(`
+      CREATE TABLE tg_messages (chat_id TEXT, id TEXT, is_from_agent INTEGER, reply_to_id TEXT, timestamp INTEGER);
+      INSERT INTO tg_messages VALUES ('-10', '21', 1, '19', 100), ('-20', '21', 1, '20', 101);
+    `);
+    const findReply = prepareGroupReplyLookup(db);
+    assert.equal(findReply('-10', 20, true), undefined);
+    assert.equal(findReply('-10', 20, false).timestamp, 100);
+    db.exec("INSERT INTO tg_messages VALUES ('-10', '22', 1, '20', 102)");
+    assert.equal(findReply('-10', 20, true).timestamp, 102);
+  } finally {
+    db.close();
+  }
 });
 
 test('only confirmed outgoing updates enter the journal', async () => {
