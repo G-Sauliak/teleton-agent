@@ -21,6 +21,7 @@ import { ContextBuilder } from "../../memory/search/context.js";
 import { ConfigSchema } from "../../config/schema.js";
 import { AgentRuntime } from "../../agent/runtime.js";
 import { ToolRegistry } from "../../agent/tools/registry.js";
+import { chessMoveTool } from "../../agent/tools/chess.js";
 import { getTaskStore } from "../../memory/agent/tasks.js";
 import { ScheduledTaskHandler } from "../../scheduled-tasks.js";
 import { GrammyBotBridge } from "../../telegram/bridges/bot.js";
@@ -114,6 +115,42 @@ afterEach(async () => {
 });
 
 describe("Minimal harness regressions", () => {
+  it("publishes only the chess engine move when the model also produces prose", async () => {
+    const registry = new ToolRegistry("bot");
+    const engine = vi.fn(async () => ({ success: true, data: { status: "move", text: "Qh4#" } }));
+    const unsolicitedSend = vi.fn(async () => ({ success: true }));
+    registry.register(chessMoveTool, engine);
+    registry.register(
+      {
+        name: "telegram_send_message",
+        description: "send",
+        parameters: { type: "object", properties: {} },
+      } as any,
+      unsolicitedSend
+    );
+    mocks.complete.mockResolvedValue(
+      answer("", "toolUse", [
+        { type: "text", text: "I am considering several attacking options." },
+        { type: "toolCall", name: "telegram_send_message", id: "hint-1", arguments: {} },
+        {
+          type: "toolCall",
+          name: chessMoveTool.name,
+          id: "move-1",
+          arguments: { color: "black", moves: ["f3", "e5", "g4"] },
+        },
+      ])
+    );
+    const response = await new AgentRuntime(config(), "test", registry).processMessage({
+      chatId: "chess-fixture",
+      userMessage: "2. g4",
+      toolContext: { bridge: bridge(), db: mocks.db, senderId: 1 },
+    });
+    expect(response.content).toBe("Qh4#");
+    expect(engine).toHaveBeenCalledOnce();
+    expect(unsolicitedSend).not.toHaveBeenCalled();
+    expect(mocks.complete).toHaveBeenCalledOnce();
+  });
+
   it("includes images in the provider request while keeping bytes out of the transcript", async () => {
     mocks.complete.mockResolvedValue(answer("The image is visible."));
     const runtime = new AgentRuntime(config(), "test soul");

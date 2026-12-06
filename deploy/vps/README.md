@@ -63,6 +63,12 @@ current chat, including the image being replied to or a recent image under
 discussion. Image bytes are sent to the configured vision-capable model for
 that turn and are kept out of the conversation transcript.
 
+For competitive chess, install Stockfish on the VPS and set
+`TELETON_STOCKFISH_PATH=/usr/games/stockfish` in the service environment.
+`chess_move` validates the moves and position before searching in Stockfish.
+The agent publishes only the move calculated for its own side, or a short
+status when a position needs clarification or the game is over.
+
 ## Group onboarding
 
 Set `TELETON_GROUP_ONBOARDING=true` in the VPS service environment. In Telegram

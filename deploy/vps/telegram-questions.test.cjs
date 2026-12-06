@@ -131,6 +131,27 @@ test('group reply generation can vary the style of associations', async () => {
   assert.equal(result, expected);
 });
 
+test('a group chess move is published directly from the engine', async () => {
+  let calls = 0;
+  const reply = await generateGroupReply(async (_agent, request) => {
+    calls++;
+    assert.ok(request.tools.some(tool => tool.name === 'chess_move'));
+    return {
+      text: 'I can explain the position',
+      message: { stopReason: 'toolUse', content: [{ type: 'toolCall', name: 'chess_move', arguments: { color: 'black' } }] },
+    };
+  }, {}, {
+    conversation: [{ text: '2. g4' }],
+    chess: {
+      tool: { name: 'chess_move' },
+      async execute() { return { success: true, data: { text: 'Qh4#' } }; },
+      reply(result) { return result.data.text; },
+    },
+  });
+  assert.equal(calls, 1);
+  assert.equal(reply.text, 'Qh4#');
+});
+
 test('only confirmed outgoing updates enter the journal', async () => {
   const db = new SQLite(':memory:');
   const outbox = createTelegramOutbox(db);

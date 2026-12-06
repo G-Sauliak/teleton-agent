@@ -1,10 +1,11 @@
-import type { Context } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
 import type { Config } from "../../config/schema.js";
 import { getProviderMetadata } from "../../config/providers.js";
 import { TELEGRAM_SEND_TOOLS } from "../../constants/tools.js";
 import { maskOldToolResults } from "../../memory/observation-masking.js";
 import type { createHookRunner } from "../../sdk/hooks/runner.js";
 import { isBotBridge } from "../../telegram/bridge-guards.js";
+import { appendToTranscript } from "../../session/transcript.js";
 import { createLogger } from "../../utils/logger.js";
 import { resolveModelTarget } from "../model-target.js";
 import { resolveProviderFallback } from "../provider-fallback.js";
@@ -15,6 +16,7 @@ import type { AgentTurnTraceRecorder } from "../turn-trace.js";
 import type { LoopResult, ProcessMessageOptions, TurnContext } from "../turn-types.js";
 import type { ToolRegistry } from "../tools/registry.js";
 import type { ToolContext } from "../tools/types.js";
+import { chessMoveTool, chessReply } from "../tools/chess.js";
 import { recoverLlmError, runModelIteration } from "./llm-iteration.js";
 import { executeToolBatch, injectDiscoveredTools, recordToolResults } from "./tool-batch.js";
 
@@ -280,6 +282,23 @@ export async function executeAgentLoop(
 
     trace.progress(totalToolCalls, iteration, accumulatedUsage);
     log.info(`${iteration}/${maxIterations} → ${iterationToolNames.join(", ")}`);
+
+    const chessIndex = toolPlans.findIndex((plan) => plan.block.name === chessMoveTool.name);
+    if (chessIndex >= 0) {
+      const reply = chessReply(execResults[chessIndex].result, effectiveIsGroup);
+      if (reply) {
+        const move: AssistantMessage = {
+          ...response.message,
+          stopReason: "stop",
+          content: [{ type: "text", text: reply }],
+        };
+        if (reply !== "NO_ACTION") appendToTranscript(session.sessionId, move);
+        forcedContent = reply;
+        finalResponse = { ...response, message: move, text: reply };
+        wasStreamed = streamed;
+        break;
+      }
+    }
 
     if (Date.now() - processStartTime >= maxDurationMs) {
       stopReason = "time_budget";

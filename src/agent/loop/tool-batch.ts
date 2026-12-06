@@ -20,6 +20,7 @@ import {
 } from "../tool-result-truncator.js";
 import type { ToolRegistry } from "../tools/registry.js";
 import type { ToolContext } from "../tools/types.js";
+import { chessMoveTool } from "../tools/chess.js";
 
 const log = createLogger("Agent");
 type HookRunner = ReturnType<typeof createHookRunner>;
@@ -53,9 +54,19 @@ export async function executeToolBatch(
 ): Promise<{ toolPlans: ToolPlan[]; execResults: ToolExecResult[] }> {
   // Phase 1: Run tool:before hooks sequentially (hooks may cross-reference)
   const toolPlans: ToolPlan[] = [];
+  const chessMove = toolCalls.find((call) => call.name === chessMoveTool.name);
 
   for (const block of toolCalls) {
     if (block.type !== "toolCall") continue;
+    if (chessMove && block !== chessMove) {
+      toolPlans.push({
+        block,
+        params: {},
+        blocked: true,
+        blockReason: "Only the chess move is needed on this turn.",
+      });
+      continue;
+    }
 
     let toolParams = (block.arguments ?? {}) as Record<string, unknown>;
     let blocked = false;

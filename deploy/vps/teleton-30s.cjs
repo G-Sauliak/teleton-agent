@@ -27,6 +27,8 @@ const competitivePlay = `Если ты участвуешь в соревнов�
 Следи за состоянием партии, очередностью и правилами. Проверяй законность хода самостоятельно.
 Когда твой ход, показывай только сделанный ход, без подсказок, вариантов, оценок и разбора вслух.
 В шахматах пиши ход за свой цвет стандартной нотацией. За соперника не ходи и не предлагай ему ход.
+Когда доступен chess_move, каждый свой шахматный ход рассчитывай этим инструментом. Передай ему свой цвет
+и подтверждённую позицию в FEN либо полную последовательность ходов. По фотографии сверяй цвет хода и ориентацию доски.
 Если очередь соперника, дождись его хода. Если он просит подсказать, коротко напомни, что очередь его.
 Если позиция неоднозначна или из истории нельзя восстановить доску, попроси уточнить позицию или прислать FEN либо фото доски.
 В группе делай ход только в той партии, где ты играешь. Разбирай партию после её окончания по явной просьбе.`;
@@ -123,11 +125,16 @@ async function authorizeQuestionSend(client, call, context) {
   };
 }
 
-async function generateGroupReply(chatWithContext, agent, { style, profiles, conversation, signal, chatImages, lookups = [], chatId = legacyChatId }) {
+async function generateGroupReply(chatWithContext, agent, {
+  style, profiles, conversation, signal, chatImages, chess, lookups = [], chatId = legacyChatId,
+}) {
   const request = {
     systemPrompt: [style, groupReplyInstructions, profiles, associativeHumor, competitivePlay].filter(Boolean).join('\n\n'),
     context: { messages: [{ role: 'user', content: JSON.stringify(conversation), timestamp: Date.now() }] },
-    tools: lookups.map(({ name, description, parameters }) => ({ name, description, parameters })),
+    tools: [
+      ...(chess ? [chess.tool] : []),
+      ...lookups.map(({ name, description, parameters }) => ({ name, description, parameters })),
+    ],
     persistTranscript: false,
     maxTokens: 700,
     signal,
@@ -137,6 +144,13 @@ async function generateGroupReply(chatWithContext, agent, { style, profiles, con
   if (response.message.stopReason !== 'toolUse') return response;
 
   const calls = response.message.content.filter(block => block.type === 'toolCall');
+  const chessCall = chess && calls.find(block => block.name === chess.tool.name);
+  if (chessCall) {
+    const text = chess.reply(await chess.execute(chessCall), true);
+    if (text) return { ...response, text, message: {
+      ...response.message, stopReason: 'stop', content: [{ type: 'text', text }],
+    } };
+  }
   const call = calls.find(block => lookups.some(tool => tool.name === block.name));
   if (!call) return response;
 
@@ -158,7 +172,7 @@ async function generateGroupReply(chatWithContext, agent, { style, profiles, con
 }
 
 async function main() {
-  const { TeletonApp, chatWithContext, chatIsolationEnabled, loadChatImages, selectChatImageIds } = await loadTeleton();
+  const { TeletonApp, chatWithContext, chatIsolationEnabled, loadChatImages, selectChatImageIds, chessMoveTool, chessReply } = await loadTeleton();
   const imageInput = typeof loadChatImages === 'function' && typeof selectChatImageIds === 'function';
   if (process.env.TELETON_ISOLATE_CHAT_CONTEXT === 'true' && !chatIsolationEnabled?.()) {
     throw Object.assign(new Error('Chat isolation requires a build of this fork'), { code: 'CHAT_ISOLATION_BUILD_REQUIRED' });
@@ -179,6 +193,7 @@ async function main() {
       await super.startAgent();
       if (chatIsolationEnabled?.()) console.log('Teleton chat isolation enabled.');
       if (imageInput) console.log('Teleton chat image inputs enabled.');
+      if (chessMoveTool && this.toolRegistry.getToolSchema(chessMoveTool.name)) console.log('Teleton Stockfish chess engine enabled.');
       const db = this.messageHandler.db;
       includePublicLookups(this.toolRegistry, id => String(id) === legacyChatId || this.groupOnboarding?.has(id));
       if (this.bridge.getMode() === 'user') {
@@ -347,15 +362,24 @@ async function main() {
         }) : undefined;
         shutdown.throwIfAborted();
         if (!cursor.active()) return;
+        const senderId = Number(newest.senderId);
+        const chess = chessMoveTool && this.toolRegistry.passesFilters(chessMoveTool.name, true, chatId, false, senderId)
+          ? {
+            tool: chessMoveTool, reply: chessReply,
+            execute: call => this.toolRegistry.execute(call, {
+              bridge: this.bridge, db, chatId, isGroup: true, senderId, config: this.config,
+            }),
+          } : undefined;
         const response = await generateGroupReply(chatWithContext, this.config.agent, {
           chatId,
           style,
           profiles,
           conversation,
           chatImages,
+          chess,
           signal: AbortSignal.any([shutdown, AbortSignal.timeout(40_000)]),
           lookups: publicLookupTools.filter(tool =>
-            this.toolRegistry.passesFilters(tool.name, true, chatId, false, Number(newest.senderId))),
+            this.toolRegistry.passesFilters(tool.name, true, chatId, false, senderId)),
         });
         shutdown.throwIfAborted();
         if (!cursor.active()) return;

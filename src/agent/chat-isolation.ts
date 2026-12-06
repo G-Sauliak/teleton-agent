@@ -24,6 +24,7 @@ const publicOrSessionTools = new Set([
   "web_search",
   "tool_search",
   "tool_result_read",
+  "chess_move",
 ]);
 
 export function chatIsolationEnabled(): boolean {

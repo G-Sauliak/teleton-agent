@@ -82,6 +82,7 @@
     "@ton/ton": "^16.3.0",
     "better-sqlite3": "^13.0.3",
     "chalk": "^6.0.1",
+    "chess.js": "1.4.0",
     "chokidar": "^5.0.0",
     "commander": "^15.0.0",
     "eventsource-parser": "^4.1.2",

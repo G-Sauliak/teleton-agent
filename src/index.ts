@@ -39,6 +39,7 @@ import { deleteNestedValue, setNestedValue } from "./config/configurable-keys.js
 export { chatWithContext } from "./agent/client.js";
 export { chatIsolationEnabled } from "./agent/chat-isolation.js";
 export { loadChatImages, selectChatImageIds } from "./telegram/chat-images.js";
+export { chessMoveTool, chessReply } from "./agent/tools/chess.js";
 
 const log = createLogger("App");
 

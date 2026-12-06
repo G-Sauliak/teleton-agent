@@ -23,6 +23,7 @@ import {
   createToolSearchExecutor,
 } from "./search/index.js";
 import { getBuiltinMinimumAccess } from "./security-policy.js";
+import { chessMoveExecutor, chessMoveTool, stockfishPath } from "./chess.js";
 
 const ALL_CATEGORIES: ToolEntry[][] = [
   telegramTools,
@@ -50,6 +51,9 @@ export function registerAllTools(registry: ToolRegistry): void {
   }
 
   registry.register(toolResultReadTool, toolResultReadExecutor, "open", "both", ["core"], "all");
+  if (stockfishPath()) {
+    registry.register(chessMoveTool, chessMoveExecutor, "open", "both", ["core"], "all");
+  }
 
   // Register tool_search LAST so its executor closure captures a fully-populated registry.
   // scope "open" (always available), tags ["core"] so getCoreTools() includes it.
