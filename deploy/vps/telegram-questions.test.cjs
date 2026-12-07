@@ -116,6 +116,28 @@ test('a confirmation preserves the request until the non-allowlisted recipient r
   }
 });
 
+test('ordinary Telegram turns and autonomous group replies share the Russian style examples', async () => {
+  const hooks = { async runModifyingHook() {} };
+  const restore = includeTelegramHistory(hooks, { context: () => '' }, { statusContext: async () => '' });
+  try {
+    let groupPrompt;
+    await generateGroupReply(async (_agent, request) => {
+      groupPrompt = request.systemPrompt;
+      return { message: { stopReason: 'stop' }, text: 'NO_ACTION' };
+    }, {}, { conversation: [] });
+    for (const isGroup of [false, true]) {
+      const event = { isGroup, messageId: 1, chatId: isGroup ? '-123' : '456' };
+      await hooks.runModifyingHook('message:receive', event);
+      const block = event.additionalContext.split('\n\n').find(part => part.startsWith('Когда отвечаешь по-русски'));
+      assert.ok(block);
+      assert.equal(block.split('\n— ').length - 1, 6);
+      assert.ok(groupPrompt.includes(block));
+    }
+  } finally {
+    restore();
+  }
+});
+
 test('group reply generation can vary the style of associations', async () => {
   const expected = {
     text: 'Холодильник на ногах. Всё время на холоде, а ещё и ходит.',

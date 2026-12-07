@@ -60,6 +60,14 @@ workspace memory, account-wide searches and the built-in shared scheduler
 are unavailable. The VPS group check and private, explicitly requested
 question delivery use their own chat-scoped records.
 
+The VPS runner applies the same Russian conversation guide to private messages,
+direct group replies and the minute-by-minute group check. Edit `russianChatStyle`
+in `teleton-30s.cjs` to change its six original dialogue examples. The workspace
+`SOUL.md` still defines the agent's personality. The guide draws on observations
+from [Russian Dialogues](https://huggingface.co/datasets/Den4ikAI/russian_dialogues)
+and [Pikabushnik](https://huggingface.co/datasets/aiplatforms/Pikabushnik-RuDataset).
+The runner uses only the bundled prompt at reply time.
+
 The built fork attaches Telegram photos and image documents to ordinary turns
 and to the group conversation check. It uses up to two images from the
 current chat, including the image being replied to or a recent image under

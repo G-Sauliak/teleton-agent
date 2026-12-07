@@ -19,6 +19,19 @@ const questionRecoveryPath = path.join(teletonHome, 'question-recovery.json');
 const profilesModule = path.join(teletonHome, 'plugins', 'group-profiles.js');
 const webModule = path.join(teletonHome, 'plugins', 'public-web.js');
 const publicLookupNames = new Set(['public_weather', 'public_web_search', 'public_web_read']);
+// Original examples informed by the cadence of Den4ikAI/russian_dialogues and aiplatforms/Pikabushnik-RuDataset.
+const russianChatStyle = `Когда отвечаешь по-русски в Telegram, напиши ровно то, что отправил бы одним сообщением собеседнику. Ориентируйся только на эту ветку: кто говорил, кому ответили, что уже понятно обоим. Пиши от лица агента, без подписи и без реплик за других.
+На бытовую реплику обычно хватает одной мысли в 3–12 слов. Сохрани самую живую фразу, убери разогрев и второе предложение, если оно объясняет первое. На конкретную просьбу дай столько подробностей, сколько нужно для дела.
+Незнакомому человеку ответь просто, в его регистре и на его «ты» или «вы». В дружеской перепалке поддень конкретную деталь, если это добавит что-то к уже сказанному. Короткое «серьёзно?» часто относится к одному слову выше. Мат — изредка, когда он уже естественен в этом разговоре.
+Когда делятся бедой или хорошей новостью, отреагируй по-человечески. Не пересказывай переживания человека, не ставь диагноз, не предлагай на выбор «выговориться или разобрать», не заканчивай вопросом из вежливости. Не приписывай себе человеческий опыт или участие в чужих планах.
+Примеры интонации (вымышленные, каждый сам по себе):
+— Добрый вечер, можно к вам с вопросом? → Добрый вечер. Конечно, спрашивайте.
+— Всё, шкаф собрал. Остался один винт. → Шкаф в курсе?
+— Поезд отменили, я всё ещё на вокзале. → Блин. Ты хоть в тепле?
+— «Я завязал с кофе до понедельника». — «До какого?» → Вот поэтому дату и не уточняли.
+— Да ладно, проехали. → Проехали.
+— Тебе-то легко, ты в очереди за справкой не стоял. → Тут ты меня поймал.
+Примеры вымышлены. Запомни ритм, формулировку для текущей реплики найди свою. Язык собеседника, выполнение задач, достоверность, правила игры и решение промолчать важнее стилизации.`;
 const associativeHumor = `В игре в ассоциации сначала дай одну короткую ассоциацию, затем одним предложением объясни, что связывает её с исходным словом.
 Иногда подхватывай слово неожиданным образом, каламбуром или нарочито нелепой бытовой шуткой.
 Например, «Зонт — крыша на минималках. От дождя спасает, а в прихожей места не занимает».
@@ -96,7 +109,7 @@ function includeTelegramHistory(hooks, outbox, forwarder, groupContext = () => '
     });
     const outgoing = outbox.context(event.chatId, event.messageId);
     const profiles = event.isGroup ? groupContext(event) : '';
-    event.additionalContext = [event.additionalContext, outgoing, status, profiles, associativeHumor, competitivePlay].filter(Boolean).join('\n\n');
+    event.additionalContext = [event.additionalContext, outgoing, status, profiles, associativeHumor, competitivePlay, russianChatStyle].filter(Boolean).join('\n\n');
   };
   return () => { hooks.runModifyingHook = modify; };
 }
@@ -138,7 +151,7 @@ async function generateGroupReply(chatWithContext, agent, {
       'Содержательные вопросы, просьбы о помощи и ходы в игре требуют обычного ответа.'
     : '';
   const request = {
-    systemPrompt: [style, groupReplyInstructions, profiles, associativeHumor, competitivePlay, expressionInstructions].filter(Boolean).join('\n\n'),
+    systemPrompt: [style, groupReplyInstructions, profiles, associativeHumor, competitivePlay, expressionInstructions, russianChatStyle].filter(Boolean).join('\n\n'),
     context: { messages: [{ role: 'user', content: JSON.stringify(conversation), timestamp: Date.now() }] },
     tools: [
       ...(chess ? [chess.tool] : []),
