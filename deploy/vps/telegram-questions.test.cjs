@@ -118,13 +118,13 @@ test('a confirmation preserves the request until the non-allowlisted recipient r
 
 test('ordinary Telegram turns and autonomous group replies share the Russian style examples', async () => {
   const hooks = { async runModifyingHook() {} };
-  const restore = includeTelegramHistory(hooks, { context: () => '' }, { statusContext: async () => '' });
+  const restore = includeTelegramHistory(hooks, { context: chatId => 'history-' + chatId }, { statusContext: async () => '' });
   try {
     let groupPrompt;
     await generateGroupReply(async (_agent, request) => {
       groupPrompt = request.systemPrompt;
       return { message: { stopReason: 'stop' }, text: 'NO_ACTION' };
-    }, {}, { conversation: [] });
+    }, {}, { conversation: [], profiles: 'profile-of-autonomous-group' });
     for (const isGroup of [false, true]) {
       const event = { isGroup, messageId: 1, chatId: isGroup ? '-123' : '456' };
       await hooks.runModifyingHook('message:receive', event);
@@ -132,6 +132,10 @@ test('ordinary Telegram turns and autonomous group replies share the Russian sty
       assert.ok(block);
       assert.equal(block.split('\n— ').length - 1, 6);
       assert.ok(groupPrompt.includes(block));
+      assert.ok(event.additionalContext.includes('history-' + event.chatId));
+      assert.ok(!event.additionalContext.includes(isGroup ? 'history-456' : 'history--123'));
+      assert.ok(!event.additionalContext.includes('profile-of-autonomous-group'));
+      assert.doesNotMatch(groupPrompt, /history-(456|-123)/);
     }
   } finally {
     restore();
