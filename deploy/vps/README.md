@@ -2,7 +2,7 @@
 
 Build with the repository's normal `npm run build`. Install the contents of
 `banka/` as an owner-only plugin directory at `$TELETON_HOME/plugins/banka/`.
-Start the built `dist/index.js` with `TELETON_PACKAGE_ROOT` pointing to the release,
+Start `deploy/vps/start.mjs` with `TELETON_PACKAGE_ROOT` pointing to the release,
 `TELETON_HOME` pointing to the existing state and `TELETON_MANAGED_GROUP_ID`
 set to the numeric Telegram peer ID. The user-mode group must be in the Telegram
 allowlist. Keep a single Teleton process for the account.
