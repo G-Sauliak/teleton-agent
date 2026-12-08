@@ -28,6 +28,8 @@ cleanDistPreserveWeb();
 export default defineConfig({
   entry: {
     index: "src/index.ts",
+    "banka/client": "src/agent/client.ts",
+    "banka/config": "src/config/loader.ts",
     "cli/index": "src/cli/index.ts",
     "memory/workers/embedding-worker": "src/memory/workers/embedding-worker.ts",
     "memory/workers/vector-search-worker": "src/memory/workers/vector-search-worker.ts",
